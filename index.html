@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Forma — 3D Fractal Explorer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
+<button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
+</div><nav>
+<button title="Help" data-icon="help"></button><button title="Fullscreen" data-icon="full"></button><button id="save" data-icon="camera">Save image</button></nav></header>
+<main>
+<canvas id="view" tabindex="0" aria-label="3D fractal. Drag to orbit, scroll to zoom, double click to focus."></canvas>
+<aside>
+<div class="line title"><i data-icon="tune"></i>Controls<button title="Hide controls" data-icon="right"></button></div>
+<section>
+<h2>Fractal</h2><div id="shapes"></div>
+<label class="line variation">Variation<select id="variant"></select></label>
+<h2>Color theme <output id="theme"></output></h2><div id="colors"></div>
+<div id="ranges"></div>
+<label class="line"><i data-icon="rotate"></i>Auto-rotate<input type="checkbox" id="spin"></label>
+</section>
+</aside>
+<button data-icon="tune" title="Show controls" hidden></button>
+<div id="zoom"><button data-icon="minus" title="Zoom out"></button><output id="factor"></output><button data-icon="plus" title="Zoom in"></button><button id="auto" data-icon="play" aria-pressed="false" title="Start auto-zoom (Z)">Auto-zoom</button>
+<select id="speed" aria-label="Auto-zoom speed" title="Time to double magnification">
+<option value="30">2× / 30s</option><option value="16">2× / 16s</option><option value="8">2× / 8s</option><option value="4" selected>2× / 4s</option><option value="2">2× / 2s</option><option value="1">2× / 1s</option>
+</select><button data-icon="reset" title="Reset view"></button></div>
+<button id="engine" title="Change renderer"></button>
+<div id="hint">Drag to orbit <em>·</em> Scroll to zoom <em>·</em> Double-click to focus</div>
+</main>
+<dialog><form method="dialog"><button data-icon="close" title="Close"></button></form>
+<h1>Explore in 3D</h1>
+<p>Studio suspends the fractal over a matte floor. Two white point lights illuminate the surface and cast shadows. Press S to switch modes.</p>
+<p>Drag or use the arrow keys to orbit. Shift-drag or right-drag to pan. Pinch or scroll over a feature to move closer.</p>
+<p>Double-click a surface to center it and zoom in. Use + and − to zoom, R to reset the camera, and H to toggle controls.</p>
+<p>Press Z or click Auto-zoom to travel toward the center. Choose how many seconds each doubling takes. Scroll, pinch or press Z again to stop. Auto-rotate can run at the same time.</p>
+<p>Choose a variation to change the fractal formula. Twist turns the geometry around its vertical axis in degrees per world unit. Double-click the twist slider to straighten it.</p>
+<p>Click the renderer indicator to switch between automatic and CPU mode. Deep zoom uses double precision on the CPU. Give the image a moment to sharpen before saving.</p></dialog>
+<script src="render.js"></script><script src="gpu.js"></script><script src="motion.js"></script><script src="app.js"></script>
+</html>
