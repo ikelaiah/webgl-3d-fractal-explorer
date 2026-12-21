@@ -165,7 +165,11 @@ Increase **Base iterations** to add smaller spheres. The packing has a finite de
 
 ## Windows and browser compatibility
 
-Forma starts on the CPU on Windows, including Studio previews, final images and exports. This avoids compiling graphics shaders on startup. If you want to try acceleration, click the renderer indicator in **Normal** to enable WebGL 2, or choose **Studio → Render → Engine** and select WebGPU or WebGL 2. These choices are independent. Reopening a scene on Windows keeps the current engine selection. Reload to return to the safe default.
+Windows opens with a cached rendering of the default Mandelbulb. **CPU · Ready** means you can start dragging or zooming. No ray tracing or graphics shader compilation is needed to display the starting pose. The gallery uses pre-rendered thumbnails on all platforms.
+
+On Windows, live CPU rendering starts on demand with up to two workers. In Normal mode and Studio's Interactive setting, the preview resolution adapts to measured rendering speed. **Full detail** renders the full viewport. You can stop it or move the camera to interrupt it. Higher Studio quality settings, selected regions and exports keep their requested resolution. Saving an image always renders the scene if only a cached or reduced preview is available.
+
+If you want to try acceleration, click the renderer indicator in **Normal** to enable WebGL 2, or choose **Studio → Render → Engine** and select WebGPU or WebGL 2. These choices are independent. Reopening a scene on Windows keeps the current engine selection. Reload to return to the safe default.
 
 If a hosted version freezes or shows controls over a blank canvas, append `?renderer=cpu` to its address and reload. If the address already contains a query, append `&renderer=cpu` instead, before any # fragment. This locks rendering to the CPU on all platforms. Remove the parameter and reload to allow acceleration again.
 
@@ -188,5 +192,7 @@ The benchmark runs single-threaded. It reports warmed medians for four small sce
 ### Maintaining the offline assets
 
 The app runs without a build step. To create an optional single-file download with the scripts, styles and HDR lighting embedded, run `node tools/standalone.cjs Forma.html` from the repository root.
+
+After changing the default camera, shapes or materials, regenerate the three WebP files in `previews/` using `node tools/build-previews.cjs` with FFmpeg on PATH. The generator uses Forma's CPU renderer. The application does not need FFmpeg at runtime.
 
 After changing the shared GLSL shader in `gpu.js`, regenerate `kernel.js` from the repository root with `node tools/build-webgpu.cjs` and the `naga` executable from `naga-wasi-cli@0.1.0` on PATH. To repack the nine HDRIs, use `node tools/pack-lights.cjs path/to/hdri` with a directory containing the named 1K RGBE sources.

@@ -10,6 +10,12 @@ function rendererPolicy(nav,search){
   }}
 }
 
+// A short live preview measures this particular camera and distance field.
+// Bound automatic refinement on Windows. Full detail and exports bypass it.
+function interactiveBudget(rate,studio){
+  return Math.max(24000,Math.min(780000,Math.round(rate*(studio?950:1350))))
+}
+
 // Compute in short strips so the browser can respond between submissions.
 // Configuration is populated by the same code as the WebGL uniform block.
 async function createCompute(adapter){

@@ -13,43 +13,12 @@ const icons={
 for(let i=0;i<9;i++)$('#mark').innerHTML+='<ellipse rx="9" ry="20" transform="rotate('+20*i+')"/>'
 document.querySelectorAll('[data-icon]').forEach(el=>el.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[el.dataset.icon]+'"/></svg>'))
 const on=(key,fn)=>$('[data-icon='+key+']').onclick=fn
-const themes=[
- ['Verdigris','#116072','#64dfcc','#ffb579'],
- ['Solar flare','#732443','#ff7046','#ffdf86'],
- ['Glacier','#203775','#539dfa','#d8ffff'],
- ['Amethyst','#5032a1','#c16dff','#ffafc8'],
- ['Aurora','#3b1778','#12c2ae','#d6ff80'],
- ['Rose quartz','#712153','#ff83a1','#ffedcf'],
- ['Ember','#32181b','#d73b14','#ffdc55'],
- ['Lagoon','#08307c','#05cdda','#f6fda4'],
- ['Orchid','#32184f','#db45ed','#ffce65'],
- ['Silver','#424951','#a0a9b2','#ffffff'],
- ['Neutral','#ffffff','#ffffff','#ffffff']
-]
-// The array index is the shape ID used by both distance fields.
-const shapes=[
-  {name:'Mandelbulb',variants:['Classic','Equatorial bloom','Mirror bulb'],yaw:0.386,pitch:0.23,width:0.78},
-  {name:'Menger sponge',variants:['Classic','Woven lattice','Tilted vaults'],yaw:0.58,pitch:0.38,width:0.78},
-  {name:'Sierpinski',variants:['Tetrahedron','Pinwheel','Spiral reef'],yaw:0.26,pitch:0.16,width:0.78},
-  {name:'Octahedron',variants:['Classic','Star cluster','Crystal fern'],yaw:0.4,pitch:0.24,width:0.78},
-  {name:'Julia',variants:['Coral','Twin lobes','Dragon'],yaw:0.48,pitch:0.25,width:0.78},
-  {name:'Apollonian',variants:['Pearls','Honeycomb','Sea foam'],yaw:0.34,pitch:0.29,width:0.78},
-  {name:'Apollonian gasket',variants:['Tetrahedral','Open lattice','Inner core'],yaw:0.23,pitch:0.34,width:0.86,studio:true,porcelain:true},
-  {name:'Mandelbox',variants:['Classic','Citadel','Inverted'],yaw:0.53,pitch:0.52,width:1,studio:true},
-  {name:'Kleinian groups',variants:['Chambers','Tangent mirrors','Interlocking rings'],yaw:0.43,pitch:0.36,width:0.96,studio:true},
-  {name:'Jerusalem cube',variants:['Classic','Open frame','Narrow gates'],yaw:0.48,pitch:0.42,width:0.96,studio:true},
-  {name:'Menger snowflake',variants:['Crystal','Branching cross','Hexagonal weave'],yaw:0.36,pitch:0.28,width:0.96,studio:true},
-  {name:'Dodecahedral fractal',variants:['Golden cluster','Open lattice','Facets'],yaw:0.28,pitch:0.34,width:0.96,studio:true},
-  {name:'Quaternion Mandelbrot',variants:['Quadratic','Cubic','Quaternion twist'],yaw:0.48,pitch:0.29,width:0.96,studio:true},
-  {name:'3D Koch snowflake',variants:['Octahedral','Pyramid peaks','Rotated folds'],yaw:0.43,pitch:0.36,width:0.96,studio:true},
-  {name:'Amazing Surf',variants:['Breaking wave','Terraces','Whirlpool'],yaw:0.43,pitch:0.36,width:0.96,studio:true},
-]
 const neutral=themes.findIndex(([name])=>name==='Neutral')
 let material='classic'
 const julias=[[-.2,.7,0,0],[-.65,.32,.28,.12],[-.54,-.48,.21,.23]]
 let variant=0,targetYaw,targetPitch,targetZoom
 const policy=rendererPolicy(navigator,location.search)
-const view=$('#view'),ctx=view.getContext('2d'),spin=$('#spin'),engine=$('#engine')
+const view=$('#view'),ctx=view.getContext('2d',{willReadFrequently:policy.windows}),spin=$('#spin'),engine=$('#engine')
 const auto=$('#auto'),speed=$('#speed')
 let autoZoom=false,studio=false
 const maxZoom=1e8
@@ -285,31 +254,23 @@ function choose(i){
   $('#variant').replaceChildren(...shapes[i].variants.map((v,j)=>new Option(v,j)))
 }
 $('#variant').onchange=e=>{variant=+e.target.value;home();e.target.blur();request()}
-// Build the controls immediately. Yield between thumbnail strips so that
-// the first viewport render and input can proceed while the gallery fills.
-const thumbnails=[]
-function fillGallery(){
-  const item=thumbnails[0]
-  if(!item)return
-  const {canvas,s}=item
-  item.render??=renderer(s)
-  const end=Math.min(s.h,item.row+8)
-  const pixels=item.render.tile(item.row,end)
-  canvas.getContext('2d').putImageData(new ImageData(pixels,s.w),0,item.row)
-  item.row=end
-  if(end===s.h)thumbnails.shift()
-  if(thumbnails.length)setTimeout(fillGallery,0)
+// The gallery is static. Decode two sprite sheets instead of tracing 42
+// scenes on the UI thread each time the page opens.
+function swatch(index,columns,count){
+  const el=document.createElement('i')
+  const rows=Math.ceil(count/columns)
+  el.className='swatch'
+  el.style.backgroundSize=columns*100+'% '+rows*100+'%'
+  el.style.backgroundPosition=(index%columns)*100/(columns-1)+'% '+Math.floor(index/columns)*100/(rows-1)+'%'
+  return el
 }
-shapes.forEach(({name,width},i)=>{
-  const b=document.createElement('button'),c=makeCanvas()
+shapes.forEach(({name},i)=>{
+  const b=document.createElement('button')
   b.title=name
   b.setAttribute('aria-label',name)
   const caption=document.createElement('span')
   caption.textContent=name==='Dodecahedral fractal'?'Dodecahedral':name
-  b.append(c,caption);$('#shapes').append(b)
-  kind=i;home()
-  c.width=104;c.height=78
-  thumbnails.push({canvas:c,row:0,s:{...scene(),w:104,h:78,scale:Math.max(.79,width-.04),lift:0,thumb:true,iterations:9,palette:[[69,91,105],[174,193,203],[234,242,242]]}})
+  b.append(swatch(i,5,shapes.length),caption);$('#shapes').append(b)
   b.onclick=()=>{
     choose(i);request()
   }
@@ -329,14 +290,9 @@ themes.forEach(([name,...colors],i)=>{
 })
 setTheme(0)
 for(const [id,finish] of Object.entries(materials)){
-  const b=document.createElement('button'),c=makeCanvas()
+  const b=document.createElement('button')
   b.title=finish.name;b.setAttribute('aria-label',finish.name)
-  c.width=c.height=72
-  const color=id==='neon'?[46,233,203]:[255,255,255]
-  const sample={...scene(),material:id,properties:surfaceDefaults[id],sample:true,studio:true,eye:[0,0,3.85],forward:[0,0,-1],
-    right:[1,0,0],up:[0,1,0],w:72,h:72,scale:.62,lift:0,palette:[color,color,color]}
-  thumbnails.push({canvas:c,row:0,s:sample})
-  b.append(c,finish.name)
+  b.append(swatch($('#materials').childElementCount,9,Object.keys(materials).length),finish.name)
   b.onclick=()=>{
     if(previousLook)previousLook.material=id
     setMaterial(id)
@@ -403,13 +359,28 @@ onmessage=({data})=>{
 }`],{type:'text/javascript'})
 }
 const pool=[]
-const threads=Math.min(12,Math.max(2,(navigator.hardwareConcurrency||4)-1))
-const motion=createMotionBuffer(view,ctx)
+const threads=policy.windows?Math.min(2,Math.max(1,(navigator.hardwareConcurrency||4)-1)):
+  Math.min(12,Math.max(2,(navigator.hardwareConcurrency||4)-1))
+const motion=createMotionBuffer(view,ctx,policy.windows?110000:315000)
 let job,serial=0,frame,timer,lastTick=0,current
 const library=createLibrary()
 const output=createOutput()
-let cpuPixels=16000,gpuPixels=650000,phase=0
-let localOnly=false
+let cpuPixels=policy.windows?8192:16000,gpuPixels=650000,phase=0
+let localOnly=false,previewRate=100
+const refine=$('#refine')
+refine.onclick=()=>{
+  if(job?.s.fullDetail){
+    job=null
+    current.reduced=true
+    engine.classList.remove('busy')
+    engine.textContent=cpuLabel()
+    refine.textContent='Full detail'
+    return
+  }
+  opening=null
+  refine.hidden=true
+  draw(false,false,true)
+}
 function cpuLabel(load=1){
   return localOnly?'CPU · single thread':'CPU · '+Math.max(1,Math.round(threads*load))+' workers'
 }
@@ -422,6 +393,7 @@ function useLocalCPU(error){
   console.warn('Workers unavailable, using the main thread',error.message||error.type)
   for(const worker of pool.splice(0)){
     worker.onmessage=worker.onerror=worker.onmessageerror=null
+    clearTimeout(worker.timeout)
     worker.terminate()
     if(job&&worker.pending?.id===job.id)job.tiles.push(worker.pending.start)
   }
@@ -463,10 +435,16 @@ function dispatch(worker){
   if(updateHDR)worker.hdrId=s.hdrId
   if(updatePhotons)worker.photonKey=s.photonKey
   worker.pending={id,start}
+  // Some blocked workers never raise an error. Watch the small interactive
+  // tiles. Deliberately expensive path tracing and exports can take longer.
+  if(policy.windows&&!localOnly&&!job.exporting&&(s.preview||!s.level)){
+    worker.timeout=setTimeout(()=>useLocalCPU(Error('Worker stopped responding')),5000)
+  }
   try{worker.postMessage({id,s,start,end,mask,guide:job.guide,updateHDR,updatePhotons})}
   catch(error){useLocalCPU(error)}
 }
 function receive({data:{id,start,pixels,depth,guides}}){
+  clearTimeout(this.timeout)
   this.pending=null
   if(job?.id===id){
     const pos=(start-job.from)*job.s.w
@@ -487,7 +465,12 @@ function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,fin
   if(!pool.length)startWorkers()
   const n=s.w*(to-from)
   const limit=Math.max(1,Math.round(threads*(s.load||1)))
-  const rows=localOnly?Math.max(1,Math.floor(1536/s.w)):s.preview?Math.ceil(s.h/(2*limit)):Math.max(1,Math.floor(4096/s.w))
+  const tilePixels=localOnly?(policy.windows?768:1536):policy.windows&&!exporting?2048:4096
+  let rows=Math.max(1,Math.floor(tilePixels/s.w))
+  if(s.preview&&!localOnly){
+    const split=Math.ceil(s.h/(2*limit))
+    rows=policy.windows?Math.min(rows,split):split
+  }
   const tiles=[]
   let total=0
   for(let start=from;start<to;start+=rows){
@@ -497,7 +480,7 @@ function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,fin
   }
   const center=(from+to)/2
   tiles.sort((a,b)=>Math.abs(b-center)-Math.abs(a-center))
-  job={s,id:++serial,started:performance.now(),tiles,rows,from,to,done:0,update,tile,total,finish:complete,mask,guide,photons,limit,
+  job={s,exporting,id:++serial,started:performance.now(),tiles,rows,from,to,done:0,update,tile,total,finish:complete,mask,guide,photons,limit,
     pixels:tile?null:new Uint8ClampedArray(n*4),depths:exporting?null:new Float32Array(n)}
   if(!total){
     const empty=job;job=null;complete(empty)
@@ -515,18 +498,27 @@ function publish(ready){
 function finish(ready){
   const {s}=ready
   if(s.preview){
-    if(s.ortho)publish(ready)
+    const stationary=policy.windows&&!frame&&s===current
+    if(s.ortho||stationary)publish(ready)
     else motion.remember(ready)
-    const elapsed=performance.now()-ready.started
-    if(elapsed>55||elapsed<30)cpuPixels=Math.max(6000,Math.min(90000,cpuPixels*(elapsed>55?.8:1.14)))
+    const elapsed=Math.max(1,performance.now()-ready.started)
+    if(policy.windows){
+      previewRate=ready.total/elapsed
+      cpuPixels=Math.max(2048,Math.min(48000,previewRate*55))
+    }else if(elapsed>55||elapsed<30)cpuPixels=Math.max(6000,Math.min(90000,cpuPixels*(elapsed>55?.8:1.14)))
     // The animation loop will project these samples at the latest pose.
     if(frame)return
-    if(!s.ortho&&motion.present(current))surface.hidden=true
+    if(!s.ortho&&!stationary&&motion.present(current))surface.hidden=true
     rest()
   }else{
     publish(ready)
     if(s.intermediate)draw(false)
-    else engine.classList.remove('busy')
+    else{
+      engine.classList.remove('busy')
+      engine.textContent=cpuLabel(s.load)
+      refine.hidden=!s.reduced
+      refine.textContent='Full detail'
+    }
   }
 }
 function schedule(){
@@ -538,10 +530,47 @@ function moving(){
 function rest(){
   clearTimeout(timer)
   lastTick=0
-  timer=setTimeout(()=>draw(false,current.cpu&&current.refW*current.refH>260000),125)
+  timer=setTimeout(()=>{
+    const intermediate=current.cpu&&current.refW*current.refH>260000&&
+      (!policy.windows||interactiveBudget(previewRate,studio)>260000)
+    draw(false,intermediate)
+  },125)
+}
+// Only the untouched starting pose is cached. Display the same projection as
+// scene(), so picking works before any worker has started. A late image must
+// never overwrite a camera change, even when the first request failed.
+let opening=policy.windows?new Image():null
+if(opening){
+  opening.onload=()=>{if(opening)request(true)}
+  opening.onerror=()=>{if(opening)request()}
+  opening.src='previews/mandelbulb.webp'
+  setTimeout(()=>{if(opening&&!opening.naturalWidth)request()},3000)
+}
+function paintOpening(){
+  if(!opening.naturalWidth)return
+  const w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
+  const ratio=Math.min(devicePixelRatio,Math.sqrt(1600000/(w*h)))
+  const s=scene()
+  view.width=Math.max(1,Math.round(w*ratio))
+  view.height=Math.max(1,Math.round(h*ratio))
+  current={...s,w:view.width,h:view.height,refW:view.width,refH:view.height,cpu:true,cached:true}
+  const x=view.width/2,y=view.height*(.5-s.lift),size=.87*view.height/s.scale
+  const sky=ctx.createRadialGradient(x,y,0,x,y,2*view.height)
+  for(let i=0;i<=32;i++){
+    const g=1/(1+9*(i/16)**2)
+    sky.addColorStop(i/32,'rgb('+(4+9*g)+','+(7+17*g)+','+(12+21*g)+')')
+  }
+  ctx.fillStyle=sky
+  ctx.fillRect(0,0,view.width,view.height)
+  ctx.drawImage(opening,x-size/2,y-size/2,size,size)
+  refine.hidden=false
+  engine.textContent='CPU · Ready'
+  engine.classList.remove('busy')
+  $('#factor').value='1.00×'
 }
 function tick(now){
   frame=0
+  if(opening){paintOpening();return}
   const elapsed=lastTick?now-lastTick:16
   const dt=Math.max(1,Math.min(100,elapsed))
   if(lastTick)lab.timing(elapsed)
@@ -567,18 +596,21 @@ function tick(now){
   if(moving())schedule()
   else if(!job)rest()
 }
-function draw(preview,intermediate=false){
+function draw(preview,intermediate=false,fullDetail=false){
   const s=scene(),w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
   const previewGL=s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)&&!policy.windows)
   const useGPU=gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:(preview&&previewGL&&!s.hdrId&&!s.imperfection&&!s.anisotropy&&!s.film&&s.reflectPower===1&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
   const full=Math.min(devicePixelRatio,Math.sqrt((useGPU?3500000:1600000)/(w*h)))
-  const budget=preview?(useGPU?gpuPixels:cpuPixels)*(s.load||1):intermediate?150000:Infinity
+  const adaptive=policy.windows&&!useGPU&&!fullDetail&&(!studio||
+    (!s.level&&!lab.region&&(s.engineMode==='Auto'||s.engineMode==='CPU')))
+  const settled=adaptive?interactiveBudget(previewRate,studio):Infinity
+  const budget=preview?(useGPU?gpuPixels:cpuPixels)*(s.load||1):intermediate?150000:settled
   const pixels=preview?2**(Math.round(Math.log2(budget)*2)/2):budget
   const ratio=Math.min(full,Math.sqrt(pixels/(w*h)))
   // The geometry threshold and all lighting distances depend on final resolution only.
   Object.assign(s,{w:Math.max(1,Math.round(w*ratio)),h:Math.max(1,Math.round(h*ratio)),
     refW:Math.max(1,Math.round(w*full)),refH:Math.max(1,Math.round(h*full)),
-    preview,intermediate,cpu:!useGPU,offsetX:0,offsetY:0})
+    preview,intermediate,fullDetail,reduced:!preview&&!intermediate&&ratio<full,cpu:!useGPU,offsetX:0,offsetY:0})
   if(studio&&(preview||intermediate)){
     s.level=0;s.bounces=0;s.samples=1;s.bloom=0
   }
@@ -608,14 +640,26 @@ function draw(preview,intermediate=false){
         s.offsetY=phase*.569840291%1-.5
       }
       if(studio&&!preview&&!intermediate)output.begin(s)
-      else cpu(s)
+      else if(policy.windows&&!preview&&!intermediate){
+        if(fullDetail){refine.hidden=false;refine.textContent='Stop'}
+        let last=-1
+        cpu(s,{update:f=>{
+          const percent=Math.floor(100*f)
+          if(percent===last)return
+          last=percent
+          engine.textContent=cpuLabel(s.load)+' · '+percent+'%'
+        }})
+      }else cpu(s)
     }
-    if(preview&&!s.ortho&&motion.present(s))surface.hidden=true
+    if(preview&&!s.ortho&&(!policy.windows||moving())&&motion.present(s))surface.hidden=true
   }
 }
-function request(){
+function request(keepOpening=false){
   if(output.exporting)return
+  if(keepOpening!==true)opening=null
   output.cancel()
+  refine.hidden=true
+  refine.textContent='Full detail'
   clearTimeout(timer)
   if(job&&!job.s.preview)job=null
   schedule()
@@ -647,7 +691,7 @@ engine.onclick=()=>{
 function toggle(hide=$('aside').hidden===false){
   $('aside').hidden=hide;$('[title="Show controls"]').hidden=!hide
   document.documentElement.style.setProperty('--side',hide?'0px':'')
-  request()
+  request(true)
 }
 toggle(innerWidth<=760)
 on('right',()=>toggle())
@@ -774,5 +818,4 @@ window.onkeydown=e=>{
     arrowleft:()=>orbit(-.1,0),arrowright:()=>orbit(.1,0),arrowup:()=>orbit(0,-.1),arrowdown:()=>orbit(0,.1)}[e.key.toLowerCase()]
   if(action){e.preventDefault();action()}
 }
-window.onresize=request
-setTimeout(fillGallery,0)
+window.onresize=()=>request(true)

@@ -68,6 +68,10 @@ function createOutput(){
   function cancel(){
     if(!active)return
     clearTimeout(active.deadline)
+    if(!active.exporting&&active.s?.fullDetail){
+      current.reduced=true
+      refine.hidden=false
+    }
     job=null;active=null
     status.hidden=true
     lock(false)
@@ -148,6 +152,7 @@ function createOutput(){
         state.pass--;progress(state,1,true);state.pass++
         clearTimeout(state.deadline)
         active=null;status.hidden=true;engine.classList.remove('busy')
+        refine.hidden=!s.reduced
         latest=timed?null:s
         library.remember(s,s.region?$('#regionView'):view,filtered===sum?null:develop(s,sum,state.pass))
         return
@@ -233,7 +238,7 @@ function createOutput(){
     if(exporting){
       lock(true)
       $('#exportText').textContent='Preparing render…'
-      if(mode==='PNG'&&!+resolution.value&&!s.transparent&&current&&!current.preview&&!current.intermediate&&!current.region&&
+      if(mode==='PNG'&&!+resolution.value&&!s.transparent&&current&&!current.cached&&!current.reduced&&!current.preview&&!current.intermediate&&!current.region&&
           (studio?latest===current&&latest.samples===s.samples:s.samples===1&&!engine.classList.contains('busy'))){
         ;(surface.hidden?view:surface).toBlob(blob=>{
           if(!live(state))return
@@ -243,7 +248,7 @@ function createOutput(){
         return
       }
     }else{
-      status.hidden=s.samples===1
+      status.hidden=s.samples===1&&!s.fullDetail
       $('#progressText').textContent='Preparing render…'
       $('#renderProgress').value=0
     }
@@ -286,7 +291,7 @@ function createOutput(){
   }
   panel.onclose=()=>{
     if(active?.exporting)cancel()
-    if(!job&&!active&&latest!==current)request()
+    if(!job&&!active&&latest!==current&&!current?.cached)request()
   }
   function open(){
     editor.arm(false)

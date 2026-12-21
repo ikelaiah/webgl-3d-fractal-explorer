@@ -1,6 +1,6 @@
 // Store actual ray hits. Each sample is transformed from its original camera
 // to the current camera, never from an already resampled image.
-function createMotionBuffer(canvas,context){
+function createMotionBuffer(canvas,context,maxPixels=315000){
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
   let frames=[],key,width,height,image,rgba,depth,sky,backdrop
   const pyramid=[]
@@ -116,7 +116,7 @@ function createMotionBuffer(canvas,context){
   }
   function present(s){
     if(key!==s.key||!frames.length)return false
-    const ratio=Math.min(1,Math.sqrt(315000/(s.refW*s.refH)))
+    const ratio=Math.min(1,Math.sqrt(maxPixels/(s.refW*s.refH)))
     resize(Math.max(2,Math.round(s.refW*ratio)),Math.max(2,Math.round(s.refH*ratio)))
     rgba.fill(0);depth.fill(Infinity)
     if(s.studio)backdrop.fill(0)

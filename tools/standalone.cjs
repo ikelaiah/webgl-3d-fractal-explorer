@@ -6,7 +6,8 @@ const lights=fs.readdirSync('environments').filter(name=>name.endsWith('.hdr.js'
   return '<script type="application/octet-stream" id="light-'+id+'">'+data+'</script>'
 })
 const html=read('index.html')
-  .replace('<link rel="stylesheet" href="style.css">',()=>'<style>'+read('style.css')+'</style>')
-  .replace(/<script src="([\w.-]+)"><\/script>/g,(_,file)=>'<script>\n'+read(file)+'\n</script>')
+  .replace(/<link rel="stylesheet" href="style\.css(?:\?[^"]*)?">/,()=>'<style>'+read('style.css')+'</style>')
+  .replace(/<script src="([\w.-]+)(?:\?[^"]*)?"><\/script>/g,(_,file)=>'<script>\n'+read(file)+'\n</script>')
+  .replace(/previews\/[a-z]+\.webp/g,file=>'data:image/webp;base64,'+fs.readFileSync(file).toString('base64'))
   .replace('</html>',()=>lights.join('\n')+'\n</html>')
 fs.writeFileSync(process.argv[2]||'Forma.html',html)

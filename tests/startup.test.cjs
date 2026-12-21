@@ -33,3 +33,24 @@ test('Windows Auto and forced CPU do not touch WebGPU or WebGL during Studio ren
       pedestal:'None',floorMaterial:'Seamless',reflectPower:1,properties:[0,0,0,0]}),null)
   }
 })
+
+test('Windows refinement scales with measured throughput and stays bounded',()=>{
+  const budget=vm.runInNewContext(code+'\ninteractiveBudget')
+  assert.equal(budget(0,false),24000)
+  assert.ok(budget(200,false)>budget(100,false))
+  assert.ok(budget(100,true)<budget(100,false))
+  assert.equal(budget(1e6,true),780000)
+})
+
+test('standalone build embeds the opening render, both galleries and versioned scripts',t=>{
+  const path=require('node:path')
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'forma-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const output=path.join(dir,'Forma.html')
+  require('node:child_process').execFileSync(process.execPath,['tools/standalone.cjs',output],{cwd:path.join(__dirname,'..')})
+  const html=fs.readFileSync(output,'utf8')
+  assert.ok(!html.includes('<script src='))
+  assert.ok(!html.includes('<link rel="stylesheet"'))
+  assert.equal(html.match(/data:image\/webp;base64,/g)?.length,3)
+  assert.ok(html.includes('function paintOpening()'))
+})
