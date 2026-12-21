@@ -23,7 +23,7 @@ function createLibrary(){
     for(const root of document.querySelectorAll(roots[type])){
       for(const el of root.querySelectorAll('input,select')){
         const key=el.id||el.getAttribute('aria-label')
-        if(key&&el.type!=='file'&&key!=='spin'&&key!=='variant')controls.set(key,el)
+        if(key&&key!=='workers'&&el.type!=='file'&&key!=='spin'&&key!=='variant')controls.set(key,el)
       }
     }
     return controls

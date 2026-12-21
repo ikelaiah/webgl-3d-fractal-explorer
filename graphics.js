@@ -29,7 +29,7 @@ function graphicsThread(){
           device=createGPU(canvas,source,mode==='Normal')
           if(!device)throw Error('WebGL 2 unavailable')
         }
-        postMessage({stage:'test render'})
+        postMessage({stage:'test render',device:device.device})
         if(mode!=='Normal'){
           if(!device.sample)throw Error('Floating point rendering unavailable')
           // Exercise the actual shader, float targets and readback in one
@@ -72,7 +72,7 @@ function graphicsSource(mode,kind,variant){
 // terminates that context and lets the caller resume the scene on the CPU.
 function graphicsDevice(mode,kind,variant=0){
   const url=URL.createObjectURL(graphicsSource(mode,kind,variant))
-  let worker,pending,timeout,ready=false
+  let worker,pending,timeout,device,ready=false
   try{worker=new Worker(url,{name:'Forma '+mode})}
   finally{URL.revokeObjectURL(url)}
   function close(reason='GPU stopped'){
@@ -85,6 +85,7 @@ function graphicsDevice(mode,kind,variant=0){
   worker.onerror=worker.onmessageerror=e=>{e.preventDefault();close(e.message||'Graphics worker unavailable')}
   worker.onmessage=({data})=>{
     if(!pending)return
+    if(data.device)device=data.device
     if(data.stage){pending.stage=data.stage;return}
     if(data.error){close(data.error);return}
     clearTimeout(timeout)
@@ -102,9 +103,25 @@ function graphicsDevice(mode,kind,variant=0){
       catch(e){close(e.message)}
     })
   }
-  return {kind,variant,mode,strip,close,get ready(){return ready},get closed(){return !worker},
+  return {kind,variant,mode,strip,close,get device(){return device},get pending(){return !!pending},get ready(){return ready},get closed(){return !worker},
     async sample(s,from,rows,mask){
       const {pixels,guide}=await strip(s,from,rows,mask)
       return [pixels,guide]
     }}
 }
+
+// A Windows program belongs to the worker that owns its WebGL context or
+// WebGPU device. Keep at most two idle workers shared between both modes.
+let idleGraphics
+function graphicsKey(mode,kind,variant){
+  return [mode,kind,mode==='WebGPU'?0:variant].join('/')
+}
+function takeGraphics(mode,kind,variant){
+  return idleGraphics?.take(graphicsKey(mode,kind,variant))||graphicsDevice(mode,kind,variant)
+}
+function parkGraphics(d){
+  if(!d.ready||d.pending||d.busy||d.closed){d.close();return}
+  idleGraphics??=shaderCache(2,worker=>worker.close())
+  idleGraphics.park(graphicsKey(d.mode,d.kind,d.variant),d)
+}
+function clearGraphics(){idleGraphics?.clear()}

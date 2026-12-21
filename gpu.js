@@ -651,10 +651,8 @@ function createGPU(canvas,source,normalOnly=false) {
   if(!gl)return
   let program,activeKey
   const uniforms=new Map()
+  const programs=source?null:shaderCache(3,p=>gl.deleteProgram(p))
   function compile(fragment){
-    activeKey=undefined
-    if(program)gl.deleteProgram(program)
-    uniforms.clear()
     program=gl.createProgram()
     function shader(type,source){
       const sh=gl.createShader(type)
@@ -678,11 +676,15 @@ function createGPU(canvas,source,normalOnly=false) {
     return uniforms.get(k)
   }
   const draw=(s,offscreen=false)=>{
-    // The shared display canvas keeps just the current shape's program.
+    // Uniform locations are scoped to a linked program.
     if(!source){
       const key=[s.kind,s.variant,s.studio].join('/')
       if(key!==activeKey){
-        compile(shapeShader(s.kind,s.studio,s.variant,false))
+        if(program)programs.park(activeKey,program)
+        uniforms.clear()
+        program=programs.take(key)
+        if(program)gl.useProgram(program)
+        else compile(shapeShader(s.kind,s.studio,s.variant,false))
         activeKey=key
       }
     }

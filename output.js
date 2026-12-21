@@ -25,7 +25,7 @@ function createOutput(){
     const elapsed=seconds(state),left=elapsed*(1-amount)/amount
     const eta=amount>0&&elapsed>.8&&left>=1?' · '+(left>=60?Math.ceil(left/60)+' min':Math.ceil(left)+' s')+' left':''
     const percent=Math.floor(100*amount)+'%'
-    const backend=state.backend?state.backend.name+' · '+(state.backend.device||'GPU'):cpuLabel(s.load)
+    const backend=state.backend?state.backend.name:cpuLabel(s.load)
     if(state.exporting){
       $('#exportProgress').value=amount
       $('#exportText').textContent=(list.length>1?(index+1)+' of '+list.length+' · ':'')+backend+' · '+percent+eta
@@ -33,7 +33,7 @@ function createOutput(){
       if(elapsed>1)status.hidden=false
       $('#renderProgress').value=amount
       $('#progressText').textContent='Pass '+Math.min(pass+1,s.samples)+' / '+s.samples+' · '+percent+eta
-      lab.report(s,backend,Math.min(pass+1,s.samples),1-acc.remaining/(s.w*(to-from)),elapsed)
+      lab.report(s,backend,Math.min(pass+1,s.samples),1-acc.remaining/(s.w*(to-from)),elapsed,state.backend?.device)
     }
   }
   function lock(value){

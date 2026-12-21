@@ -82,7 +82,7 @@ function createLab(){
     el.value=[0,30,45,55,45,25][i];el.sync()
   }
   const hardware=hardwareScheduler()
-  let region=null,drag=null,selecting=false,stats='',rate=0
+  let region=null,drag=null,selecting=false
   const battery=()=>check('battery')
   const loadLimit=()=>Math.min(battery()?.45:1,+fields.load.el.value/100)
   function snapshot(){
@@ -92,18 +92,59 @@ function createLab(){
     extra.load=loadLimit()
     return extra
   }
-  function timing(ms){
-    if(ms>0&&ms<300)rate=rate? .88*rate+.12*1000/ms:1000/ms
+  // Worker preferences belong to the machine, independent of saved scenes.
+  const workers=$('#workers'),cores=Math.max(1,navigator.hardwareConcurrency||4)
+  const workerLimit=(load=1)=>workerCount(cores,workers.value,load)
+  workers.add(new Option('Auto · '+workerCount(cores,'auto'),'auto'))
+  for(let i=1;i<=cores;i++)workers.add(new Option(String(i),String(i)))
+  try{
+    const saved=localStorage.getItem('forma.workers')
+    if([...workers.options].some(o=>o.value===saved))workers.value=saved
+  }catch{}
+  function workerInfo(){
+    $('#workerInfo').textContent=localOnly?'Background workers unavailable. Using the main thread.':
+      cores+' logical processor'+(cores===1?'':'s')+' available. Auto uses '+workerCount(cores,'auto')+
+      (cores>2?' and leaves two free.':'.')+(studio?' Workload and battery saver can lower usage.':'')
   }
-  function report(s,backend,pass=0,convergence=0,elapsed=0){
-    stats=backend+' · '+s.w+' × '+s.h+'\nNavigation '+(rate?rate.toFixed(1)+' fps':'—')+
-      '\nSamples '+pass+' / '+s.samples+' · '+s.bounces+(s.bounces===1?' bounce\n':' bounces\n')+Math.round(100*convergence)+'% converged · '+elapsed.toFixed(1)+' s'
-    $('#readout').textContent=stats
+  workers.onchange=()=>{
+    try{localStorage.setItem('forma.workers',workers.value)}catch{}
+    workerInfo()
+    resizeWorkers()
+  }
+  let previous=0,interval=0,backendName='',lastPaint=0
+  function record(s,backend,ms,device='',extra=''){
+    const now=performance.now()
+    if(backendName!==backend){previous=interval=0;backendName=backend}
+    if(s.preview){
+      const gap=now-previous
+      interval=previous&&gap>0&&gap<1500?(interval ? .8*interval+.2*gap : gap):0
+      previous=now
+      if(now-lastPaint<160)return
+    }else previous=0
+    lastPaint=now
+    const stage=s.preview?'Preview':s.intermediate||s.reduced?'Refining':'Render'
+    const time=ms<1000?Math.round(ms)+' ms':(ms/1000).toFixed(2)+' s'
+    const name=/swiftshader/i.test(device)?'SwiftShader (software)':
+      device&&device!=='GPU'?device.replace(/^ANGLE \([^,]+, /,'').split(/ Direct3D|, OpenGL/)[0]:''
+    const rate=interval?(1000/interval).toFixed(1)+' fps':'—'
+    $('#readout').textContent=backend+' · '+s.w+' × '+s.h+'\n'+stage+' '+time+
+      '\nNavigation '+rate+(extra?'\n'+extra:'')+(name?'\n'+name:'')
+  }
+  function report(s,backend,pass=0,convergence=0,elapsed=0,device=''){
+    const samples='Samples '+pass+' / '+s.samples+' · '+s.bounces+(s.bounces===1?' bounce':' bounces')
+    const progress=s.adaptive&&s.samples>1?'\n'+Math.round(100*convergence)+'% converged':''
+    record(s,backend,elapsed*1000,device,samples+progress)
     $('#deviceNote').textContent='Last render · '+backend
     engine.textContent=backend.split(' · ')[0]+' · '+s.w+' × '+s.h
   }
   function show(){
-    $('#readout').hidden=!check('statistics')||!studio
+    $('#readout').hidden=!check('statistics')
+    if(!$('#readout').textContent)$('#readout').textContent='Ready · Move the camera for stats'
+    $('#studioOptions').hidden=!studio
+    $('#normalPolicy').hidden=studio
+    if(policy.forcedCPU)$('#normalPolicy').textContent='CPU rendering is locked by ?renderer=cpu.'
+    $('#renderTitle').textContent=studio?'Render settings':'Performance settings'
+    workerInfo()
     $('#devicePolicy').textContent=policy.forcedCPU?'CPU locked by ?renderer=cpu. Remove it from the address and reload to enable other engines.':
       policy.windows?'Auto uses CPU on Windows for compatibility. Choose a GPU engine to try hardware acceleration.':''
     if(!policy.windows&&!policy.forcedCPU&&!$('#deviceNote').textContent)$('#deviceNote').textContent='Auto tries WebGPU, WebGL 2, then CPU. Software drivers use CPU workers.'
@@ -119,7 +160,7 @@ function createLab(){
     request()
   }
   $('#statistics').onchange=show
-  $('#renderButton').onclick=()=>{show();panel.showModal()}
+  $('#performanceButton').onclick=$('#renderButton').onclick=()=>{show();panel.showModal()}
   function place(el,box){
     const [x,y,w,h]=box
     Object.assign(el.style,{left:x*view.clientWidth+'px',top:y*view.clientHeight+'px',width:w*view.clientWidth+'px',height:h*view.clientHeight+'px'})
@@ -173,7 +214,7 @@ function createLab(){
     c.width=s.w;c.height=s.h;c.getContext('2d').putImageData(new ImageData(pixels,s.w),0,0)
     place(c,s.region)
   }
-  return {snapshot,hardware,loadLimit,battery,load,setTier,report,timing,show,crop,clear,publishRegion,
+  return {snapshot,hardware,loadLimit,battery,load,setTier,report,record,workerLimit,show,crop,clear,publishRegion,
     get region(){return region?.slice()||null},
     restoreRegion(box){region=box.slice();$('#clearRegion').hidden=$('#zoomRegion').hidden=false},
     resetLights(){map.value='';note.textContent='';$('#showHDR').checked=false

@@ -316,12 +316,16 @@ function gpuNotice(message){
   el.textContent=message
   if(message)noticeTimer=setTimeout(()=>{el.hidden=true},7000)
 }
-function closeNormalGPU(){
-  normalDevice?.close()
+function closeNormalGPU(reuse=false){
+  if(normalDevice){
+    if(reuse)parkGraphics(normalDevice)
+    else normalDevice.close()
+  }
   normalDevice=null
 }
 function failNormalGPU(error){
   closeNormalGPU()
+  clearGraphics()
   manual=true
   updateEngine()
   gpuNotice(error.message+' · Using CPU')
@@ -331,10 +335,10 @@ function failNormalGPU(error){
 // strip and only the latest camera request, even during continuous motion.
 function drawWindowsGPU(s){
   if(normalDevice?.kind!==s.kind||normalDevice.variant!==s.variant){
-    closeNormalGPU()
-    try{normalDevice=graphicsDevice('Normal',s.kind,s.variant)}
+    closeNormalGPU(true)
+    try{normalDevice=takeGraphics('Normal',s.kind,s.variant)}
     catch(e){failNormalGPU(e);return}
-    normalDevice.budget=2048
+    normalDevice.budget??=2048
   }
   const d=normalDevice
   d.next=s
@@ -359,7 +363,7 @@ async function paintGPU(d){
     const started=performance.now()
     let y=0
     while(y<s.h){
-      const rows=Math.min(s.h-y,Math.max(1,Math.floor(d.budget/s.w)))
+      const rows=stripRows(s.w,d.budget,s.h-y)
       const start=performance.now()
       const result=await d.strip(s,y,rows)
       if(d!==normalDevice||current.cpu||output.exporting)return
@@ -368,7 +372,7 @@ async function paintGPU(d){
       pixels.set(result.pixels,4*s.w*y)
       y+=rows
       const ms=Math.max(1,performance.now()-start)
-      d.budget=Math.max(512,Math.min(16384,d.budget*Math.min(1.5,16/ms)))
+      if(y<s.h||rows*s.w>=d.budget*.75)d.budget=stripBudget(d.budget,rows*s.w,ms,65536)
       if(!s.preview)engine.textContent='WebGL 2 · '+Math.floor(100*y/s.h)+'%'
     }
     if(y!==s.h)continue
@@ -376,8 +380,60 @@ async function paintGPU(d){
     if(view.height!==s.h)view.height=s.h
     ctx.putImageData(new ImageData(pixels,s.w),0,0)
     engine.textContent='WebGL 2 · GPU'
-    if(!s.preview)engine.classList.remove('busy')
+    completeGPU(s,started,'WebGL 2',d.device)
   }
+}
+// GPU navigation uses completed frame times. A large gap after switching
+// shapes may include compilation, so growth and reduction are both bounded.
+let normalPixels=16000,studioPixels=12000
+function completeGPU(s,started,backend,device){
+  const elapsed=performance.now()-started
+  if(s.preview){
+    const pixels=s.w*s.h/(s.load||1)
+    if(s.studio)studioPixels=previewBudget(studioPixels,pixels,elapsed)
+    else normalPixels=previewBudget(normalPixels,pixels,elapsed)
+  }
+  lab.record(s,backend,elapsed,device)
+  if(current!==s||frame||output.exporting)return
+  if(s.intermediate)draw(false)
+  else if(!s.preview)engine.classList.remove('busy')
+}
+
+// Keep the most recent camera pose while a Studio strip is in flight.
+// Previews and final passes share the scheduler so they never race a readback.
+let studioQueued,studioDrawing=false
+async function drawStudioGPU(next){
+  studioQueued=next
+  if(studioDrawing)return
+  studioDrawing=true
+  try{
+    while(studioQueued){
+      const s=studioQueued
+      studioQueued=null
+      const live=()=>!output.exporting&&(current===s||
+        (s.preview&&current.preview&&current.key===s.key))
+      if(!live())continue
+      try{
+        const backend=await lab.hardware.choose(s)
+        if(!backend)throw Error('GPU unavailable')
+        const start=performance.now()
+        const result=await lab.hardware.submit({backend},s,0,s.h,null,live,()=>{})
+        if(!result||!live())continue
+        const pixels=develop(s,result.pixels)
+        if(view.width!==s.w)view.width=s.w
+        if(view.height!==s.h)view.height=s.h
+        ctx.putImageData(new ImageData(pixels,s.w),0,0)
+        completeGPU(s,start,backend.name,backend.device)
+      }catch(error){
+        if(!studio||output.exporting||$('#device').value!==s.engineMode||current.kind!==s.kind)continue
+        studioQueued=null
+        lab.hardware.disable(s.engineMode)
+        $('#device').value='CPU'
+        gpuNotice(error.message+' · Using CPU')
+        request()
+      }
+    }
+  }finally{studioDrawing=false}
 }
 function init(){
   if(policy.forcedCPU||policy.windows||gpu)return
@@ -438,8 +494,6 @@ onmessage=({data})=>{
 }`],{type:'text/javascript'})
 }
 const pool=[]
-const threads=policy.windows?Math.min(2,Math.max(1,(navigator.hardwareConcurrency||4)-1)):
-  Math.min(12,Math.max(2,(navigator.hardwareConcurrency||4)-1))
 const motion=createMotionBuffer(view,ctx,policy.windows?110000:315000)
 let job,serial=0,frame,timer,lastTick=0,current
 const library=createLibrary()
@@ -473,7 +527,8 @@ refine.onclick=()=>{
   draw(false,false,true)
 }
 function cpuLabel(load=1){
-  return localOnly?'CPU · single thread':'CPU · '+Math.max(1,Math.round(threads*load))+' workers'
+  const count=lab.workerLimit(load)
+  return localOnly?'CPU · single thread':'CPU · '+count+(count===1?' worker':' workers')
 }
 // A host policy may refuse blob workers synchronously or report an error
 // after tiles have been assigned. Keep completed samples and requeue only
@@ -502,11 +557,22 @@ function useLocalCPU(error){
     dispatch(local)
   }
 }
-function startWorkers(){
+function resizeWorkers(){
+  if(localOnly||output.exporting)return
+  const limit=lab.workerLimit()
+  if(job){job=null;output.cancel()}
+  for(const worker of pool.splice(limit)){
+    worker.onmessage=worker.onerror=worker.onmessageerror=null
+    clearTimeout(worker.timeout)
+    worker.terminate()
+  }
+  if(current?.cpu&&!current.cached)request()
+}
+function startWorkers(limit){
   let url
   try{
     url=URL.createObjectURL(workerSource())
-    while(pool.length<threads){
+    while(pool.length<limit){
       const worker=new Worker(url)
       worker.index=pool.length
       pool.push(worker)
@@ -553,9 +619,8 @@ function receive({data:{id,start,pixels,depth,guides}}){
   dispatch(this)
 }
 function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,finish:complete=finish}={}){
-  if(!pool.length)startWorkers()
   const n=s.w*(to-from)
-  const limit=Math.max(1,Math.round(threads*(s.load||1)))
+  const limit=localOnly?1:lab.workerLimit(s.load)
   const tilePixels=localOnly?(policy.windows?768:1536):policy.windows&&!exporting?2048:4096
   let rows=Math.max(1,Math.floor(tilePixels/s.w))
   if(s.preview&&!localOnly){
@@ -569,6 +634,8 @@ function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,fin
     if(mask&&!mask.subarray((start-from)*s.w,(end-from)*s.w).includes(1))continue
     tiles.push(start);total+=(end-start)*s.w
   }
+  const needed=Math.min(limit,tiles.length)
+  if(!localOnly&&pool.length<needed)startWorkers(needed)
   const center=(from+to)/2
   tiles.sort((a,b)=>Math.abs(b-center)-Math.abs(a-center))
   job={s,exporting,id:++serial,started:performance.now(),tiles,rows,from,to,done:0,update,tile,total,finish:complete,mask,guide,photons,limit,
@@ -588,6 +655,7 @@ function publish(ready){
 }
 function finish(ready){
   const {s}=ready
+  lab.record(s,cpuLabel(s.load),performance.now()-ready.started)
   if(s.preview){
     const stationary=policy.windows&&!frame&&s===current
     if(s.ortho||stationary)publish(ready)
@@ -621,8 +689,10 @@ function rest(){
   clearTimeout(timer)
   lastTick=0
   timer=setTimeout(()=>{
-    const intermediate=current.cpu&&current.refW*current.refH>260000&&
-      (!policy.windows||interactiveBudget(previewRate,studio)>260000)
+    const target=current.refW*current.refH
+    const previewPixels=policy.windows?(studio?studioPixels:normalPixels):gpuPixels
+    const intermediate=current.cpu?target>260000&&(!policy.windows||interactiveBudget(previewRate,studio)>260000):
+      target>1.5*refinementBudget(previewPixels)&&previewPixels<260000
     draw(false,intermediate)
   },125)
 }
@@ -663,10 +733,10 @@ function tick(now){
   if(opening){paintOpening();return}
   const elapsed=lastTick?now-lastTick:16
   const dt=Math.max(1,Math.min(100,elapsed))
-  if(lastTick)lab.timing(elapsed)
-  if(lastTick&&gpu&&!manual&&zoom<800){
-    if(elapsed>27)gpuPixels=Math.max(gpu.software?24000:220000,gpuPixels*.82)
-    else if(elapsed<19)gpuPixels=Math.min(1650000,gpuPixels*1.05)
+  if(lastTick&&gpu&&current?.preview&&!current.cpu){
+    // Direct WebGL presentation is asynchronous. Use the actual animation
+    // interval instead of timing the non-blocking drawArrays call.
+    gpuPixels=previewBudget(gpuPixels,current.w*current.h/(current.load||1),elapsed,gpu.software?160000:1650000)
   }
   lastTick=now
   const blend=1-Math.exp(-dt/85)
@@ -690,12 +760,14 @@ function draw(preview,intermediate=false,fullDetail=false){
   const s=scene(),w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
   const previewGL=!policy.windows&&(s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)))
   const windowsGPU=policy.windows&&!policy.forcedCPU&&!studio&&!manual&&zoom<800
-  const useGPU=windowsGPU||gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:(preview&&previewGL&&!s.hdrId&&!s.imperfection&&!s.anisotropy&&!s.film&&s.reflectPower===1&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
-  const full=Math.min(devicePixelRatio,Math.sqrt((useGPU&&!windowsGPU?3500000:1600000)/(w*h)))
+  const studioGPU=policy.windows&&studio&&(preview||intermediate)&&lab.hardware.supports(s)
+  const useGPU=windowsGPU||studioGPU||gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:((preview||intermediate)&&previewGL&&!s.hdrId&&!s.imperfection&&!s.anisotropy&&!s.film&&s.reflectPower===1&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
+  const full=Math.min(devicePixelRatio,Math.sqrt((useGPU&&!policy.windows?3500000:1600000)/(w*h)))
   const adaptive=policy.windows&&!useGPU&&!fullDetail&&(!studio||
     (!s.level&&!lab.region&&(s.engineMode==='Auto'||s.engineMode==='CPU')))
   const settled=adaptive?interactiveBudget(previewRate,studio):Infinity
-  const budget=preview?(windowsGPU?Math.min(160000,(normalDevice?.budget||8192)*4):useGPU?gpuPixels:cpuPixels)*(s.load||1):intermediate?150000:settled
+  const previewPixels=windowsGPU?normalPixels:studioGPU?studioPixels:useGPU?gpuPixels:cpuPixels
+  const budget=preview?previewPixels*(s.load||1):intermediate?(useGPU?refinementBudget(previewPixels):150000):settled
   const pixels=preview?2**(Math.round(Math.log2(budget)*2)/2):budget
   const ratio=Math.min(full,Math.sqrt(pixels/(w*h)))
   // The geometry threshold and all lighting distances depend on final resolution only.
@@ -712,19 +784,26 @@ function draw(preview,intermediate=false,fullDetail=false){
   current=s
   const value=(zoom<100?zoom.toFixed(2):Math.round(zoom).toLocaleString('en-US'))+'×'
   if($('#factor').value!==value)$('#factor').value=value
-  const label=useGPU?(gpu?.software?'WebGL 2 · Software':'WebGL 2 · GPU'):cpuLabel(s.load)
+  const label=studioGPU?s.engineMode+' · GPU':useGPU?(gpu?.software?'WebGL 2 · Software':'WebGL 2 · GPU'):cpuLabel(s.load)
   if(engine.textContent!==label)engine.textContent=label
   engine.classList.add('busy')
   if(useGPU){
     job=null
     if(windowsGPU){drawWindowsGPU(s);return}
+    if(studioGPU){drawStudioGPU(s);return}
+    const started=performance.now()
     try{gpu(s)}catch(e){
       console.warn('WebGL draw failed',e.message)
       blockDriver()
       return
     }
     surface.hidden=false
-    if(!preview)engine.classList.remove('busy')
+    const device=gpu.device
+    requestAnimationFrame(()=>{
+      if(!current.cpu&&current.key===s.key)lab.record(s,'WebGL 2',performance.now()-started,device)
+    })
+    if(intermediate)requestAnimationFrame(()=>{if(current===s&&!frame&&!output.exporting)draw(false)})
+    else if(!preview)engine.classList.remove('busy')
   }else{
     if(job&&job.s.key!==s.key)job=null
     if(!job){
@@ -762,8 +841,8 @@ function request(keepOpening=false){
 }
 document.addEventListener('visibilitychange',()=>{lastTick=0})
 function setStudio(enabled){
-  if(enabled)closeNormalGPU()
-  else lab.hardware.release()
+  if(enabled)closeNormalGPU(true)
+  else lab.hardware.release(true)
   studio=enabled
   updateEngine()
   editor.mode(studio)
@@ -782,6 +861,7 @@ engine.onclick=()=>{
     if(policy.forcedCPU)return
     manual=!manual
     closeNormalGPU()
+    if(manual)clearGraphics()
     gpuNotice('')
     updateEngine()
     request()

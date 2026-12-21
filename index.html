@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Forma — 3D Fractal Explorer</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=gpufix1">
+<link rel="stylesheet" href="style.css?v=pace1">
 <header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
 <button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
 </div><nav>
@@ -13,7 +13,7 @@
 <canvas id="view" tabindex="0" aria-label="3D fractal. Drag to orbit, scroll to zoom, double click to focus."></canvas>
 <aside>
 <div class="panel-head">
-<div class="line title"><i data-icon="tune"></i>Controls<button title="Hide controls" data-icon="right"></button></div>
+<div class="line title"><i data-icon="tune"></i>Controls<button id="performanceButton" title="Performance settings" aria-label="Performance settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-7h5"/></svg></button><button title="Hide controls" data-icon="right"></button></div>
 <div id="panels" role="group" aria-label="Controls">
 <button aria-controls="geometry" aria-pressed="true">Shape</button>
 <button aria-controls="surfacePanel" aria-pressed="false">Material</button>
@@ -112,7 +112,7 @@
 <p>Double-click a surface to center it and zoom in. Use + and − to zoom, R to reset the camera, and H to toggle controls.</p>
 <p>Press Z or click Auto-zoom to travel toward the center. Choose how many seconds each doubling takes. Scroll, pinch or press Z again to stop. Auto-rotate can run at the same time.</p>
 <p>Choose a variation to change the fractal formula. Twist turns the geometry around its vertical axis in degrees per world unit. Double-click the twist slider to straighten it.</p>
-<p>Windows starts with a cached Mandelbulb and renders on the CPU as you interact. A reduced preview sharpens after you stop moving. Full detail starts refinement immediately. Click the renderer indicator in Normal mode to test WebGL 2. Click again to cancel the test or return to CPU. Deep zoom uses double precision on the CPU. Open Render to choose a progressive engine, set a noise limit, or select a region. The library icon saves scenes and compares renders. Set the sample count and depth of field under Camera. Save image opens PNG export options.</p></dialog>
+<p>Open Performance settings beside Controls to set CPU workers or show live render statistics. Windows starts with a cached Mandelbulb and renders on the CPU as you interact. A reduced preview sharpens after you stop moving. Full detail starts refinement immediately. Click the renderer indicator in Normal mode to test WebGL 2. Click again to cancel the test or return to CPU. Deep zoom uses double precision on the CPU. Open Render to choose a progressive engine, set a noise limit, or select a region. The library icon saves scenes and compares renders. Set the sample count and depth of field under Camera. Save image opens PNG export options.</p></dialog>
 <dialog id="exportPanel"><form method="dialog"><button data-icon="close" title="Close export"></button></form>
 <h1>Export</h1>
 <label class="line variation">Format<select id="format"><option>PNG</option><option>PNG 16-bit</option><option>Radiance HDR</option><option>Render passes</option><option>Turntable APNG</option><option>Material batch</option></select></label>
@@ -127,11 +127,15 @@
 </dialog>
 <dialog id="renderPanel" class="lab">
 <form method="dialog"><button data-icon="close" title="Close render settings"></button></form>
-<h1>Render settings</h1>
+<h1 id="renderTitle">Render settings</h1>
+<label class="line">CPU workers<select id="workers"></select></label>
+<p class="note" id="workerInfo"></p>
+<label class="line">Live statistics<input id="statistics" type="checkbox"></label>
+<p class="note" id="normalPolicy">Use the renderer button at the bottom left to switch between CPU and WebGL 2.</p>
+<div id="studioOptions">
 <label class="line">Engine<select id="device"><option>Auto</option><option>WebGPU</option><option>WebGL 2</option><option>CPU</option></select></label>
 <p class="note" id="devicePolicy"></p>
 <p class="note" id="deviceNote"></p>
-<label class="line">Live statistics<input id="statistics" type="checkbox"></label>
 <label class="line">Battery saver<input id="battery" type="checkbox"></label>
 <div id="limits"></div>
 <details class="adjust" open><summary>Adaptive sampling</summary>
@@ -142,7 +146,7 @@
 <button class="action" id="drawRegion">Select render region</button>
 <button class="action" id="zoomRegion" hidden>Inspect region at full size</button>
 <button class="action" id="clearRegion" hidden>Clear region</button>
-<p class="note">Time limit applies to the viewport. Zero means unlimited. Advanced effects and deep zoom use CPU workers.</p>
+<p class="note">Time limit applies to the viewport. Zero means unlimited. Advanced effects and deep zoom use CPU workers.</p></div>
 </dialog>
 <dialog id="library" class="lab">
 <form method="dialog"><button data-icon="close" title="Close library"></button></form>
@@ -160,6 +164,6 @@
 <div id="split"><img id="after" alt="After"><img id="before" alt="Before"><i></i></div>
 <input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
 </dialog>
-<script src="formats.js"></script><script src="sampling.js"></script><script src="lab.js?v=gpufix1"></script><script src="library.js"></script>
-<script src="studio.js"></script><script src="controls.js"></script><script src="output.js?v=gpufix1"></script><script src="render.js"></script><script src="gpu.js?v=gpufix2"></script><script src="motion.js?v=gpufix1"></script><script src="kernel.js?v=gpufix2"></script><script src="accelerate.js?v=gpufix2"></script><script src="graphics.js?v=gpufix2"></script><script src="catalog.js?v=gpufix1"></script><script src="app.js?v=gpufix2"></script>
+<script src="formats.js"></script><script src="sampling.js"></script><script src="lab.js?v=pace1"></script><script src="library.js?v=pace1"></script>
+<script src="studio.js"></script><script src="controls.js"></script><script src="output.js?v=pace1"></script><script src="render.js"></script><script src="gpu.js?v=pace1"></script><script src="motion.js?v=gpufix1"></script><script src="kernel.js?v=gpufix2"></script><script src="accelerate.js?v=pace1"></script><script src="graphics.js?v=pace1"></script><script src="catalog.js?v=gpufix1"></script><script src="app.js?v=pace1"></script>
 </html>

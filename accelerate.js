@@ -10,6 +10,51 @@ function rendererPolicy(nav,search){
   }}
 }
 
+function workerCount(cores,choice,load=1){
+  const limit=Number.isInteger(+choice)&&+choice>0?Math.min(cores,+choice):Math.max(1,cores-2)
+  return Math.max(1,Math.round(limit*Math.min(1,load)))
+}
+
+// Keep only idle, fully compiled resources. Taking an entry transfers
+// ownership to the active renderer until it returns the entry or closes it.
+function shaderCache(capacity,dispose){
+  const entries=new Map()
+  function take(key){
+    const item=entries.get(key)
+    entries.delete(key)
+    return item
+  }
+  function park(key,item){
+    if(entries.has(key))dispose(take(key))
+    entries.set(key,item)
+    if(entries.size>capacity)dispose(take(entries.keys().next().value))
+  }
+  function clear(){for(const item of entries.values())dispose(item);entries.clear()}
+  return {take,park,clear}
+}
+
+// Adjust from completed work, never from the speed of the submission loop.
+// Limit growth so a cheap sky strip cannot trigger a large central dispatch.
+function stripBudget(previous,pixels,ms,ceiling){
+  const target=pixels*18/Math.max(1,ms)
+  return Math.round(Math.max(512,Math.min(ceiling,previous*1.5,previous*.4+target*.6)))
+}
+// Single-row readbacks can be as expensive as an entire raster tile.
+// Use several rows after the probe, within a bounded pixel allowance.
+function stripRows(width,budget,remaining,load=1){
+  const minimum=Math.min(8192,Math.max(4096,8*width))
+  const rows=Math.max(1,Math.floor(Math.max(minimum,budget)*load/width))
+  // Rounding a preview to an integer size can leave a single extra row.
+  return remaining<=rows*1.05?remaining:rows
+}
+function previewBudget(previous,pixels,ms,ceiling=350000){
+  const target=pixels*42/Math.max(1,ms)
+  return Math.round(Math.max(4096,Math.min(ceiling,previous*1.35,previous*.25+target*.75)))
+}
+function refinementBudget(preview){
+  return Math.round(Math.min(320000,Math.max(32000,preview*4)))
+}
+
 // A short live preview measures this particular camera and distance field.
 // Bound automatic refinement on Windows. Full detail and exports bypass it.
 function interactiveBudget(rate,studio){
@@ -67,34 +112,46 @@ async function createCompute(adapter,source){
         return [new Float32Array(data.slice(0,bytes)),new Float32Array(data.slice(bytes))]
       }finally{staging.unmap()}
     }
-    return {sample,device:adapter.info?.description||adapter.info?.vendor||'GPU',destroy:()=>device.destroy()}
+    const info=adapter.info
+    const name=info?.description||[info?.vendor,info?.architecture].filter(Boolean).join(' ')
+    return {sample,device:name||'GPU',destroy:()=>device.destroy()}
   }catch(e){device.destroy();throw e}
 }
 
 function hardwareScheduler(){
+  const pipelines=shaderCache(2,d=>d.destroy())
   let compute,attempt,computeKind,serial=Promise.resolve(),brokenGL=false,isolated
-  function release(){
-    isolated?.close()
+  function release(reuse=false){
+    if(isolated){
+      if(reuse)parkGraphics(isolated)
+      else isolated.close()
+    }
     isolated=null
+  }
+  function supports(s){
+    const mode=s.engineMode
+    return !(driverBlocked||!s.studio||!policy.allows(mode)||s.magnification>=800||s.distance<.005||s.pedestal!=='None'||s.floorMaterial!=='Seamless'||
+      s.hdrId||s.layer||s.imperfection||s.anisotropy||s.properties[3]>.01||s.fog||s.film||s.reflectPower!==1)
   }
   async function choose(s){
     const mode=s.engineMode
-    if(driverBlocked||!s.studio||!policy.allows(mode)||s.magnification>=800||s.distance<.005||s.pedestal!=='None'||s.floorMaterial!=='Seamless'||
-      s.hdrId||s.layer||s.imperfection||s.anisotropy||s.properties[3]>.01||s.fog||s.film||s.reflectPower!==1)return null
+    if(!supports(s))return null
     if(policy.windows){
-      if(!isolated||isolated.closed||isolated.mode!==mode||isolated.kind!==s.kind||isolated.variant!==s.variant){
-        release()
-        try{isolated=graphicsDevice(mode,s.kind,s.variant)}
+      if(!isolated||isolated.closed||isolated.mode!==mode||isolated.kind!==s.kind||(mode!=='WebGPU'&&isolated.variant!==s.variant)){
+        release(true)
+        try{isolated=takeGraphics(mode,s.kind,s.variant)}
         catch(e){gpuNotice(e.message+' · Using CPU');return null}
       }
-      return {name:mode,sample:isolated.sample}
+      const worker=isolated
+      return {name:mode,sample:worker.sample,get device(){return worker.device},pace:worker}
     }
     if(mode!=='WebGL 2'&&navigator.gpu&&!(mode==='Auto'&&gpu?.software)){
       // A camera change can race compilation. Discard stale pipelines and
       // never submit a scene to a distance field for a different shape.
       if(computeKind!==s.kind){
-        compute?.destroy()
-        compute=attempt=null
+        if(compute)pipelines.park(computeKind,compute)
+        compute=pipelines.take(s.kind)
+        attempt=compute?Promise.resolve():null
         computeKind=s.kind
       }
       if(!attempt){
@@ -121,31 +178,42 @@ function hardwareScheduler(){
   async function run(state,s,from,to,mask,alive,update){
     const backend=state.backend
     const pixels=new Float32Array((to-from)*s.w*4),guides=new Float32Array(pixels.length)
-    let budget=policy.windows?1024:backend.name==='WebGPU'?32768:8192
+    const pace=backend.pace||backend
+    let budget=pace.budget||(policy.windows?1024:backend.name==='WebGPU'?32768:8192)
     for(let y=from;y<to;){
       if(!alive())return
       if(state.paused){await new Promise(r=>setTimeout(r,60));continue}
-      const rows=Math.min(to-y,Math.max(1,Math.floor(budget*s.load/s.w)))
+      const rows=stripRows(s.w,budget,to-y,s.load)
       const offset=(y-from)*s.w,next=offset+s.w*rows
       if(!mask||mask.subarray(offset,next).includes(1)){
         const t=performance.now()
         const [rgb,g]=await backend.sample(s,y,rows,mask?.subarray(offset,next))
         pixels.set(rgb,offset*4);guides.set(g,offset*4)
-        budget=Math.min(policy.windows?8192:131072,Math.max(policy.windows?512:4096,budget*Math.min(1.5,22/Math.max(1,performance.now()-t))))
-        if(s.load<1||backend.name==='WebGL 2')await new Promise(resolve=>setTimeout(resolve,s.load<1?12:0))
+        if(!alive())return
+        // The shortened last strip is not a throughput sample.
+        if(y+rows<to||rows*s.w>=budget*s.load*.75){
+          budget=stripBudget(budget,rows*s.w/s.load,performance.now()-t,policy.windows?32768:131072)
+          pace.budget=budget
+        }
+        if(s.load<1||(!policy.windows&&backend.name==='WebGL 2'))await new Promise(resolve=>setTimeout(resolve,s.load<1?12:0))
       }
       y+=rows
       update((y-from)/(to-from))
     }
     return {pixels,guides}
   }
-  return {choose,release,submit(...args){
+  return {choose,supports,release,submit(...args){
     const task=serial.then(()=>run(...args))
     serial=task.catch(()=>{})
     return task
   },disable(name){
-    if(policy.windows){release();return}
-    if(name==='WebGPU'){compute?.destroy();compute=null}
+    if(policy.windows){release();clearGraphics();return}
+    if(name==='WebGPU'){compute?.destroy();compute=null;pipelines.clear()}
     else brokenGL=true
-  },retry(){release();if(!compute)attempt=null;brokenGL=false}}
+  },retry(){
+    release()
+    if(policy.windows)clearGraphics()
+    if(!compute)attempt=null
+    brokenGL=false
+  }}
 }
