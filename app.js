@@ -401,16 +401,24 @@ function completeGPU(s,started,backend,device){
 
 // Keep the most recent camera pose while a Studio strip is in flight.
 // Previews and final passes share the scheduler so they never race a readback.
+const cadence=createCadence()
 let studioQueued,studioDrawing=false,bitmapContext
-async function drawStudioGPU(next){
-  studioQueued=next
+function showStudioBitmap(bitmap){
+  if(surface.width!==bitmap.width)surface.width=bitmap.width
+  if(surface.height!==bitmap.height)surface.height=bitmap.height
+  bitmapContext.transferFromImageBitmap(bitmap)
+  surface.hidden=false
+}
+async function drawStudioGPU(next,session){
+  studioQueued={next,session}
   if(studioDrawing)return
   studioDrawing=true
   try{
     while(studioQueued){
-      const s=studioQueued
+      const {next,session:flight}=studioQueued
+      const s=flight?.forecast||next
       studioQueued=null
-      const live=()=>!output.exporting&&(current===s||
+      const live=()=>flight?cadence.live(flight):!output.exporting&&(current===s||
         (s.preview&&current.preview&&current.key===s.key))
       if(!live())continue
       try{
@@ -421,15 +429,27 @@ async function drawStudioGPU(next){
           try{bitmapContext=surface.getContext('bitmaprenderer')}
           catch{bitmapContext=null}
         }
+        if(flight?.options.native){
+          flight.processor??=displayProcessor()
+          const pixels=await nativeMotion(s,backend,live,flight.processor)
+          if(!pixels||!live())continue
+          if(view.width!==s.refW)view.width=s.refW
+          if(view.height!==s.refH)view.height=s.refH
+          ctx.putImageData(new ImageData(pixels,s.refW),0,0)
+          surface.hidden=true
+          cadence.traced(flight,backend,null,performance.now()-start)
+          continue
+        }
         const camera=bitmapContext?()=>current:null
-        const result=await lab.hardware.submit({backend,camera},s,0,s.h,null,live,()=>{})
+        const stream=flight&&camera?{...flight.options,id:flight.id}:null
+        const result=await lab.hardware.submit({backend,camera,stream},s,0,s.h,null,live,()=>{})
         if(!result||!live()){result?.bitmap?.close();continue}
-        if(result.bitmap){
-          if(surface.width!==s.w)surface.width=s.w
-          if(surface.height!==s.h)surface.height=s.h
-          bitmapContext.transferFromImageBitmap(result.bitmap)
-          surface.hidden=false
-        }else{
+        if(result.stats){
+          cadence.traced(flight,backend,result.stats,performance.now()-start)
+          continue
+        }
+        if(result.bitmap)showStudioBitmap(result.bitmap)
+        else{
           const pixels=await developViewport(s,result.pixels,1,live)
           if(!live())continue
           if(view.width!==s.w)view.width=s.w
@@ -811,11 +831,11 @@ function tick(now){
     const next=Math.abs(delta)<.0005?targetZoom:zoom*Math.exp(Math.sign(delta)*Math.min(Math.abs(delta)*blend,dt*.005))
     advanceZoom(next)
   }
-  if(draw(true))return
+  if(draw(true,false,false,now))return
   if(moving())schedule()
   else if(!job)rest()
 }
-function draw(preview,intermediate=false,fullDetail=false){
+function draw(preview,intermediate=false,fullDetail=false,now=performance.now()){
   const s=scene(),w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
   if(preview&&output.reuse(s,w,h))return true
   const previewGL=!policy.windows&&(s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)))
@@ -842,7 +862,11 @@ function draw(preview,intermediate=false,fullDetail=false){
   if(policy.windows&&!studio&&!useGPU&&!preview&&!intermediate&&!s.reduced&&!localOnly){
     s.antialias=true
   }
-  if(studio&&(preview||intermediate)){
+  const options=studioGPU&&s.engineMode==='WebGL 2'&&preview&&moving()?lab.cadence.settings():null
+  if(!options)cadence.reset()
+  else if(options.native){s.w=s.refW;s.h=s.refH}
+  else if(s.ortho)options.reproject=options.temporal=options.cache=options.predict=false
+  if(studio&&(preview||intermediate)&&!options?.native){
     s.level=0;s.bounces=0;s.samples=1;s.bloom=0
   }
   lab.crop(s)
@@ -855,7 +879,11 @@ function draw(preview,intermediate=false,fullDetail=false){
   if(useGPU){
     job=null
     if(windowsGPU){drawWindowsGPU(s);return}
-    if(studioGPU){drawStudioGPU(s);return}
+    if(studioGPU){
+      const flight=options?cadence.update(s,options,now):null
+      if(!flight||flight.submit(now,options.fps))drawStudioGPU(s,flight)
+      return
+    }
     const started=performance.now()
     try{gpu(s)}catch(e){
       console.warn('WebGL draw failed',e.message)

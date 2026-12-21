@@ -78,7 +78,7 @@ The quality selector stays at the top of the Studio controls. Movement starts a 
 
 In either mode, click the pulse icon beside **Controls** to open **Performance settings**. Choose **CPU workers** from 1 through the number of logical processors the browser reports. **Auto** subtracts two from that count, with a minimum of one worker. For example, an eight-thread machine uses up to six workers. The browser stores the choice locally when storage is available. Opening a scene preserves this machine setting. Studio workload and battery saver can reduce the active count.
 
-Enable **Live statistics** for the rendering engine, resolution, frame time, navigation FPS and graphics adapter when the browser exposes it. Navigation FPS tracks preview updates and keeps the last reading when motion stops. Studio also reports samples, bounces and adaptive convergence. Direct WebGL uses the interval until the next animation frame as a timing estimate.
+Enable **Live statistics** for the rendering engine, resolution, frame time, navigation FPS and graphics adapter when the browser exposes it. Navigation FPS tracks preview updates and keeps the last reading when motion stops. Windows WebGL 2 has separate motion statistics for displayed frames and fresh renders. Studio also reports samples, bounces and adaptive convergence. Direct WebGL uses the interval until the next animation frame as a timing estimate.
 
 Open **Render** next to the quality selector to choose an engine, enable live statistics, change the workload, use battery saver or limit the time spent refining the viewport. The limit excludes pauses. Use **Camera** to change samples and bounce limits. Editing either selects Custom.
 
@@ -181,9 +181,21 @@ Click the bottom-left renderer indicator in **Normal** to try WebGL 2. Windows u
 
 For Studio acceleration, choose **Studio → Render → Engine** and select WebGPU or WebGL 2. Both engines compile the selected fractal separately. On Windows, a separate worker tests the selected engine with an 8 × 8 Studio render. It checks color and depth before processing the selected scene. Compatible scenes then use the selected GPU for navigation and final rendering. Normal and Studio engine choices are independent. Reopening a scene on Windows keeps the current engine selection. Reload to return to the safe default.
 
-GPU previews adjust their resolution to the cost of recent frames, targeting about 24 updates per second when possible. Once the camera stops, large views receive an intermediate pass when useful, then render at full viewport detail. Exports retain their requested size and sampling. The renderer adjusts the number of rows per GPU request using completed timings. Returning to a recent shape can reuse its compiled shader. On Windows up to two idle graphics workers stay available for reuse. Switching back to CPU manually clears that cache.
+Adaptive GPU previews adjust their resolution to the cost of recent frames, targeting about 24 fresh previews per second when possible. Once the camera stops, large views receive an intermediate pass when useful, then render at full viewport detail. Exports retain their requested size and sampling. The renderer adjusts the number of rows per GPU request using completed timings. Returning to a recent shape can reuse its compiled shader. On Windows up to two idle graphics workers stay available for reuse. Switching back to CPU manually clears that cache.
+
+### Windows Studio motion
+
+Choose **Studio → Render → Engine → WebGL 2** to see the navigation controls. These settings persist in the browser. **Auto** still starts on CPU when you reload.
+
+- **Target FPS** sets a display target of 30, 45, 60 (default), 90 or 120 frames per second. Actual rates depend on the display refresh rate, GPU, browser and scene complexity.
+- **Adaptive** updates the camera independently while the worker traces the next preview in strips. It retains the last complete frame, including surface normals and depth. During motion it uses the usual adaptive resolution and simplified preview lighting. It never uses motion history for a settled render or export.
+- **Native** traces each new view at the full Studio viewport size, with the selected sampling, bounces and post-processing. This disables prediction and temporal reuse. Complex scenes can take seconds per frame.
+- **Motion settings** control depth reprojection, temporal accumulation, geometry caching and camera prediction. Reprojection enables the other three options for perspective views. The cache can reuse alternating samples on smooth patches. The renderer checks depth, normals and brightness and refreshes previously skipped samples. Temporal accumulation uses subpixel offsets and limits old colours to the current neighbourhood.
+- **Live statistics** shows **Displayed** for completed canvas updates and **Fresh renders** for completed trace passes, which can include cached samples. **Reused samples** estimates the share skipped during a pass. **GPU trace** reports asynchronous GPU timing when available. **Trace** reports elapsed time otherwise.
 
 During Windows Studio navigation, compatible GPUs keep linear colour and depth on the device between strips. A small presentation shader uses the latest camera pose to correct the view just before display. Large jumps, orthographic cameras and uncertain depth crossings keep the traced samples. Newly uncovered details and reflections can lag until the next trace. Studio checks an 8 × 8 preview against the ordinary display transform before enabling this path. If bitmap presentation is unavailable or fails the check, the worker retries the existing float transfer path. Final renders and exports always use freshly traced samples or a matching completed render.
+
+### Recovery
 
 If a GPU request times out, the notice names the last stage reached. A worker timeout can recover from a stalled request while the browser is responsive. A hang in the browser’s shared graphics process can also stop the page from updating.
 
@@ -202,7 +214,7 @@ node tests/benchmark.cjs --compare-sampling
 
 With Python Playwright and Chromium installed, run `python tests/panel.py` to check the controls with mouse and touch input at desktop and mobile sizes.
 
-Run `python tests/navigation.py` with Playwright and Chromium with SwiftShader support to exercise the Windows policy, CPU navigation, isolated WebGL presentation, float fallback and the WebGL and WebGPU shaders for all 15 shapes. This test uses software graphics and does not exercise a native Windows driver.
+Run `python tests/navigation.py` with Playwright and Chromium with SwiftShader support to exercise the Windows policy, CPU navigation, isolated WebGL presentation, buffer swaps, history invalidation, geometry reuse, float fallback and the WebGL and WebGPU shaders for all 15 shapes. This test uses software graphics and does not exercise a native Windows driver.
 
 The tests compare matched rays in moving and stationary frames for all 15 families, check variation geometry and follow representative surfaces to 32,768×. They also check palette tints on every finish, independent light colors and positions, floor reflections, floating height, shadows, backdrop colors, and tone adjustments. Studio checks include all 27 finishes, all nine environment maps, surface properties, camera projection, progressive pass determinism, secondary bounces, transparent coverage and bloom across image bands.
 

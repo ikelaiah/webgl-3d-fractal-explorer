@@ -641,7 +641,14 @@ function shapeShader(kind,studio,variant=0,topDown=true){
   const source=lines.join('\n')
   // The compute generator keeps the same packed uniform layout for every shape.
   if(variant===null)return source
-  const glsl=kind===6?source:source.replace('uniform vec4 balls[128];','')
+  let glsl=kind===6?source:source.replace('uniform vec4 balls[128];','')
+  // Prune zero-contribution work after the shared WGSL source branches
+  // off. Retain the exact order of all contributing terms.
+  if(studio)glsl=glsl
+    .replace('float grain=surfaceB.y*grainAt(p,e);','float grain=surfaceB.y==0.?0.:surfaceB.y*grainAt(p,e);')
+    .replace('for(int m=1;m<=5;m++){','if(occlusion>0.)for(int m=1;m<=5;m++){')
+    .replaceAll('vec3 delta=sources[i].xyz-p;', 'if(sources[i].w==0.)continue; vec3 delta=sources[i].xyz-p;')
+    .replace('diffuse+=lightColors[i]', 'if(L.y>0.)diffuse+=lightColors[i]')
   return glsl.replace('uniform int studio,variant,kind,iterations,ballCount;',
     'const int kind='+kind+',studio='+(studio?1:0)+',variant='+variant+'; uniform int iterations,ballCount;')
 }
@@ -720,6 +727,40 @@ function createGPU(canvas,source,normalOnly=false) {
     const attachments=[gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]
     const textures=attachments.map(()=>gl.createTexture())
     let width=0,height=0,presenter
+    // The presentation channel may run while an asynchronous strip
+    // fence is pending. Every command restores the ordinary trace state.
+    let realtime
+    function restore(){
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null)
+      gl.disable(gl.DEPTH_TEST)
+      for(let unit=3;unit>0;unit--){
+        gl.activeTexture(gl.TEXTURE0+unit)
+        gl.bindTexture(gl.TEXTURE_2D,null)
+      }
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D,maskTexture)
+      gl.useProgram(program)
+    }
+    function trace(s){
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D,maskTexture)
+      gl.useProgram(program)
+      draw({...s,linear:true,strip:0},true)
+    }
+    draw.stream=async(s,from,rows)=>{
+      let result
+      try{
+        realtime??=realtimeGL(gl,canvas,trace)
+        result=realtime.strip(s,from,rows)
+      }finally{restore()}
+      await glStripDone(gl)
+      return result
+    }
+    draw.reframe=(to,id,warp)=>{
+      try{return realtime?.reframe(to,id,warp)||{}}
+      finally{restore()}
+    }
     draw.present=(s,to)=>{
       try{
         presenter??=glPresentation(gl,canvas,textures)
@@ -771,7 +812,7 @@ function configureShader(s,gl,loc){
     const dx=multi?(pass+1)*.754877666%1-.5:0,dy=multi?(pass+1)*.569840291%1-.5:0
     const radius=multi&&s.dof?s.distance*.025*(s.focal/32)**2/s.aperture*Math.sqrt((pass+1)*.618034%1):0
     gl.uniform4fv(loc('frame'),[s.frameWidth||s.w,s.frameHeight||s.h,s.left||0,s.top||0])
-    gl.uniform4fv(loc('jitter'),[dx,dy,0,0])
+    gl.uniform4fv(loc('jitter'),s.shift?[...s.shift,0,0]:[dx,dy,0,0])
     gl.uniform4fv(loc('lens'),[radius*Math.cos(pass*2.4),radius*Math.sin(pass*2.4),radius?s.focus*s.distance:0,0])
     gl.uniform1f(loc('strip'),s.strip||0)
     gl.uniform1f(loc('sequence'),pass)

@@ -2,7 +2,14 @@
 // can block the calling thread. Keep all driver calls in a disposable worker.
 function graphicsThread(){
   let device,verified=false
-  onmessage=async({data:{s,from,rows,mask}})=>{
+  onmessage=async({data:{s,from,rows,mask,reframe}})=>{
+    if(reframe){
+      try{
+        const view=device.reframe(s,reframe.id,reframe.warp)
+        postMessage({...view,view:true},view.bitmap?[view.bitmap]:[])
+      }catch(e){postMessage({view:true,error:e.message||'Presentation failed'})}
+      return
+    }
     try{
       if(!device){
         postMessage({stage:'device setup'})
@@ -35,7 +42,7 @@ function graphicsThread(){
           // Exercise the actual shader, float targets and readback in one
           // workgroup before accepting any full-width Studio requests.
           const probe={...s,w:8,h:8,refH:8,frameWidth:8,frameHeight:8,left:0,top:0,
-            samples:1,bounces:0,transparent:false,skipGuide:false,resident:false}
+            samples:1,bounces:0,transparent:false,skipGuide:false,resident:false,stream:null}
           const [rgb,guide]=await device.sample(probe,0,8)
           if(!rgb.every(Number.isFinite)||!guide.every(Number.isFinite)||rgb[3]!==1)
             throw Error('Studio test render failed')
@@ -49,8 +56,8 @@ function graphicsThread(){
           if(!verified){
             // Test the optional float-texture-to-bitmap path once. Some
             // drivers return opaque black even with a complete framebuffer.
-            const probe={...s,w:8,h:8,refH:8,frameWidth:8,frameHeight:8,left:0,top:0}
-            const [linear]=await device.sample({...probe,resident:false},0,8)
+            const probe={...s,w:8,h:8,refH:8,frameWidth:8,frameHeight:8,left:0,top:0,stream:null}
+            const [linear]=await device.sample({...probe,resident:false,stream:null},0,8)
             await device.sample(probe,0,8)
             const test=device.present(probe,probe)
             const ctx=new OffscreenCanvas(8,8).getContext('2d')
@@ -60,7 +67,10 @@ function graphicsThread(){
             if(pixels.some((v,i)=>Math.abs(v-expected[i])>2))throw Error('Preview colour test failed')
             verified=true
           }
-          if(s.presentPose){
+          if(s.stream){
+            const stats=await device.stream(s,from,rows)
+            postMessage({stored:true,stats})
+          }else if(s.presentPose){
             const bitmap=device.present(s,s.presentPose)
             postMessage({bitmap},[bitmap])
           }else{
@@ -93,7 +103,7 @@ function graphicsSource(mode,kind,variant){
   }else{
     data.source=shapeShader(kind,mode!=='Normal',variant)
     functions.push(createGPU)
-    if(mode!=='Normal')functions.push(previewTransform,glPresentation,glStripDone)
+    if(mode!=='Normal')functions.push(previewTransform,glPresentation,glStripDone,realtimeGL)
   }
   return new Blob(['const {',Object.keys(data).join(','),'}=',JSON.stringify(data),';\n',
     functions.join('\n'),'\ngraphicsThread()'],{type:'text/javascript'})
@@ -103,11 +113,14 @@ function graphicsSource(mode,kind,variant){
 // terminates that context and lets the caller resume the scene on the CPU.
 function graphicsDevice(mode,kind,variant=0){
   const url=URL.createObjectURL(graphicsSource(mode,kind,variant))
-  let worker,pending,timeout,device,ready=false
+  let worker,pending,timeout,device,view,viewTimer,ready=false
   try{worker=new Worker(url,{name:'Forma '+mode})}
   finally{URL.revokeObjectURL(url)}
   function close(reason='GPU stopped'){
     clearTimeout(timeout)
+    clearTimeout(viewTimer)
+    view?.reject(Error(reason))
+    view=null
     worker?.terminate()
     worker=null
     pending?.reject(Error(reason))
@@ -115,6 +128,15 @@ function graphicsDevice(mode,kind,variant=0){
   }
   worker.onerror=worker.onmessageerror=e=>{e.preventDefault();close(e.message||'Graphics worker unavailable')}
   worker.onmessage=({data})=>{
+    if(data.view){
+      clearTimeout(viewTimer)
+      if(!view){data.bitmap?.close();return}
+      const task=view
+      view=null
+      if(data.error)task.reject(Error(data.error))
+      else task.resolve(data)
+      return
+    }
     if(!pending){data.bitmap?.close();return}
     if(data.device)device=data.device
     if(data.stage){pending.stage=data.stage;return}
@@ -125,6 +147,16 @@ function graphicsDevice(mode,kind,variant=0){
     pending=null
     resolve(data)
   }
+  // A display request never owns or resets the trace watchdog.
+  function reframe(s,id,warp){
+    if(!worker||!ready||view)return Promise.resolve({})
+    return new Promise((resolve,reject)=>{
+      view={resolve,reject}
+      viewTimer=setTimeout(()=>close('GPU presentation timed out'),3500)
+      try{worker.postMessage({s,reframe:{id,warp}})}
+      catch(error){close(error.message)}
+    })
+  }
   function strip(s,from,rows,mask){
     return new Promise((resolve,reject)=>{
       if(!worker||pending)throw Error('Graphics worker unavailable')
@@ -134,7 +166,7 @@ function graphicsDevice(mode,kind,variant=0){
       catch(e){close(e.message)}
     })
   }
-  return {kind,variant,mode,strip,close,get device(){return device},get pending(){return !!pending},get ready(){return ready},get closed(){return !worker},
+  return {kind,variant,mode,strip,reframe,close,get device(){return device},get pending(){return !!pending||!!view},get ready(){return ready},get closed(){return !worker},
     async sample(s,from,rows,mask){
       const {pixels,guide}=await strip(s,from,rows,mask)
       return [pixels,guide]

@@ -56,7 +56,8 @@ def exercise(browser, url):
           spin.checked=true;request()
         }""", available)
         if available:
-            page.wait_for_function('()=>!surface.hidden&&current.preview')
+            page.wait_for_function("""()=>!surface.hidden&&current.preview&&
+              $('#readout').textContent.includes('Fresh renders')""")
         else:
             page.wait_for_function('()=>surface.hidden&&current.preview&&view.width<current.refW')
         page.evaluate('()=>{spin.checked=false;request()}')
@@ -88,6 +89,26 @@ def exercise(browser, url):
               if(pixels.some((b,i)=>Math.abs(b-expected[i])>1))throw Error('Preview mismatch '+kind)
               const moved=read({...s,eye:add(s.eye,s.right,.14)})
               if(!moved.some((v,i)=>v!==pixels[i]))throw Error('No camera correction '+kind)
+              if(engine===gl&&kind===0){
+                const a={...frame,reflection:0,stream:{id:1,fps:60,cache:true,temporal:false}}
+                const first=await gl.stream(a,0,s.h)
+                function display(){
+                  const {bitmap}=gl.reframe(a,1,false)
+                  context.drawImage(bitmap,0,0);bitmap.close()
+                  return context.getImageData(0,0,s.w,s.h).data
+                }
+                const front=display()
+                if(!front.some((v,i)=>i%4!==3&&v>0))throw Error('Blank front buffer')
+                const b={...a,eye:add(a.eye,a.right,.05)}
+                await gl.stream(b,0,9)
+                if(display().some((v,i)=>v!==front[i]))throw Error('Partially drawn back buffer visible')
+                const second=await gl.stream(b,9,s.h-9)
+                if(second.serial!==first.serial+1||!display().some((v,i)=>v!==front[i]))
+                  throw Error('Completed frame missing')
+                const third=await gl.stream({...a,stream:{...a.stream,temporal:true}},0,s.h)
+                if(!(third.reuse>0&&third.reuse<=.6))throw Error('Geometry cache failed without temporal smoothing')
+                if(gl.reframe(s,99,true).bitmap)throw Error('Stale frame presented')
+              }
               const [fresh,depth]=await engine.sample(s,0,s.h)
               if(!fresh.every((v,i)=>v===ref[i])||!depth.every((v,i)=>v===guide[i]))
                 throw Error('Final render changed '+kind)

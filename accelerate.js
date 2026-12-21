@@ -35,8 +35,8 @@ function shaderCache(capacity,dispose){
 
 // Adjust from completed work, never from the speed of the submission loop.
 // Limit growth so a cheap sky strip cannot trigger a large central dispatch.
-function stripBudget(previous,pixels,ms,ceiling){
-  const target=pixels*18/Math.max(1,ms)
+function stripBudget(previous,pixels,ms,ceiling,interval=18){
+  const target=pixels*interval/Math.max(1,ms)
   return Math.round(Math.max(512,Math.min(ceiling,previous*1.5,previous*.4+target*.6)))
 }
 // Single-row readbacks can be as expensive as an entire raster tile.
@@ -191,24 +191,29 @@ function hardwareScheduler(){
     // second float readback during navigation and on subsequent samples.
     const skipGuide=!!(s.preview||s.intermediate||s.pass)
     const resident=!!(state.camera&&s.preview&&backend.strip&&!backend.pace.noBitmap)
-    const frame=skipGuide?{...s,skipGuide,resident}:s
+    const stream=resident&&!backend.pace.noStream&&state.stream
+    const frame=skipGuide?{...s,skipGuide,resident,stream}:s
     // Accumulate final strips directly. Only previews need a staging image.
     const pixels=tile||resident?null:new Float32Array((to-from)*s.w*4)
     const guides=tile||skipGuide?null:new Float32Array(pixels.length)
     const pace=backend.pace||backend
-    let budget=pace.budget||(policy.windows?1024:backend.name==='WebGPU'?32768:8192)
+    const interval=stream?Math.min(8,400/stream.fps):18
+    let budget=stream?(pace.motionBudget||4096):pace.budget||(policy.windows?1024:backend.name==='WebGPU'?32768:8192)
     for(let y=from;y<to;){
       if(!alive())return
       if(state.paused){await new Promise(r=>setTimeout(r,60));continue}
       const rows=stripRows(s.w,budget,to-y,s.load)
       const offset=(y-from)*s.w,next=offset+s.w*rows
+      let stats
       const region=mask?.subarray(offset,next)
       if(!region||region.includes(1)){
         const t=performance.now()
         if(resident){
           const result=await backend.strip(frame,y,rows)
+          stats=result.stats
           if(result.unsupported){
-            pace.noBitmap=true
+            if(stream)pace.noStream=true
+            else pace.noBitmap=true
             return run(state,s,from,to,mask,alive,update,tile)
           }
         }else{
@@ -219,13 +224,15 @@ function hardwareScheduler(){
         }
         // The shortened last strip is not a throughput sample.
         if(y+rows<to||rows*s.w>=budget*s.load*.75){
-          budget=stripBudget(budget,rows*s.w/s.load,performance.now()-t,policy.windows?32768:131072)
-          pace.budget=budget
+          budget=stripBudget(budget,rows*s.w/s.load,performance.now()-t,policy.windows?32768:131072,interval)
+          if(stream)pace.motionBudget=Math.max(4096,budget)
+          else pace.budget=budget
         }
         if(s.load<1||(!policy.windows&&backend.name==='WebGL 2'))await new Promise(resolve=>setTimeout(resolve,s.load<1?12:0))
       }
       y+=rows
       update((y-from)/(to-from))
+      if(stats)return alive()?{stats}:undefined
     }
     if(resident){
       if(!alive())return

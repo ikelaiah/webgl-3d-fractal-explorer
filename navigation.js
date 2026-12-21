@@ -164,5 +164,5 @@ function displayProcessor(){
       }catch{fail()}
     })
   }
-  return {run,cancel(){if(pending)stop()}}
+  return {run,dispose:stop,cancel(){if(pending)stop()}}
 }

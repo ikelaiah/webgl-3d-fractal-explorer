@@ -9,6 +9,7 @@ function createLab(){
     device.value='CPU'
     device.disabled=true
   }
+  const cadence=cadenceSettings()
   const check=id=>$('#'+id).checked
   const fields={}
   function knob(group,key,title,min,max,initial,unit='%',step=1,mult=100){
@@ -138,6 +139,7 @@ function createLab(){
     engine.textContent=backend.split(' · ')[0]+' · '+s.w+' × '+s.h
   }
   function show(){
+    cadence.show()
     $('#readout').hidden=!check('statistics')
     if(!$('#readout').textContent)$('#readout').textContent='Ready · Move the camera for stats'
     $('#studioOptions').hidden=!studio
@@ -151,6 +153,7 @@ function createLab(){
   }
   for(const id of ['adaptive','battery','flaw','showHDR'])$('#'+id).onchange=request
   device.onchange=()=>{
+    cadence.show()
     hardware.retry()
     gpuNotice('')
     if(policy.allows(device.value)){
@@ -214,7 +217,7 @@ function createLab(){
     c.width=s.w;c.height=s.h;c.getContext('2d').putImageData(new ImageData(pixels,s.w),0,0)
     place(c,s.region)
   }
-  return {snapshot,hardware,loadLimit,battery,load,setTier,report,record,workerLimit,show,crop,clear,publishRegion,
+  return {snapshot,cadence,hardware,loadLimit,battery,load,setTier,report,record,workerLimit,show,crop,clear,publishRegion,
     get region(){return region?.slice()||null},
     restoreRegion(box){region=box.slice();$('#clearRegion').hidden=$('#zoomRegion').hidden=false},
     resetLights(){map.value='';note.textContent='';$('#showHDR').checked=false

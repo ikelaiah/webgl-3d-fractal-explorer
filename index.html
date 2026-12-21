@@ -140,6 +140,17 @@
 <label class="line">Engine<select id="device"><option>Auto</option><option>WebGPU</option><option>WebGL 2</option><option>CPU</option></select></label>
 <p class="note" id="devicePolicy"></p>
 <p class="note" id="deviceNote"></p>
+<div id="cadence" hidden>
+<label class="line">Target FPS<select id="targetFPS"><option>30</option><option>45</option><option selected>60</option><option>90</option><option>120</option></select></label>
+<label class="line">Navigation<select id="navigationMode"><option>Adaptive</option><option>Native</option></select></label>
+<p class="note" id="cadenceNote"></p>
+<details class="adjust"><summary>Motion settings</summary>
+<label class="line">Depth reprojection<input id="reproject" type="checkbox" checked></label>
+<label class="line">Temporal accumulation<input id="temporal" type="checkbox" checked></label>
+<label class="line">Geometry caching<input id="reuseGeometry" type="checkbox" checked></label>
+<label class="line">Camera prediction<input id="predict" type="checkbox" checked></label>
+</details>
+</div>
 <label class="line">Battery saver<input id="battery" type="checkbox"></label>
 <div id="limits"></div>
 <details class="adjust" open><summary>Adaptive sampling</summary>
@@ -168,6 +179,6 @@
 <div id="split"><img id="after" alt="After"><img id="before" alt="Before"><i></i></div>
 <input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
 </dialog>
-<script src="formats.js"></script><script src="sampling.js?v=studiofast1"></script><script src="lab.js?v=nav1"></script><script src="library.js?v=pace1"></script>
-<script src="studio.js?v=studiofast1"></script><script src="controls.js"></script><script src="output.js?v=nav1"></script><script src="render.js?v=nav1"></script><script src="gpu.js?v=nav1"></script><script src="motion.js?v=nav1"></script><script src="navigation.js?v=nav1"></script><script src="kernel.js?v=gpufix2"></script><script src="accelerate.js?v=nav1"></script><script src="presentation.js?v=nav1"></script><script src="graphics.js?v=nav1"></script><script src="catalog.js?v=gpufix1"></script><script src="app.js?v=nav1"></script>
+<script src="formats.js"></script><script src="sampling.js?v=studiofast1"></script><script src="cadence.js?v=hz1"></script><script src="realtime.js?v=hz1"></script><script src="lab.js?v=hz1"></script><script src="library.js?v=pace1"></script>
+<script src="studio.js?v=studiofast1"></script><script src="controls.js"></script><script src="output.js?v=nav1"></script><script src="render.js?v=nav1"></script><script src="gpu.js?v=hz1"></script><script src="motion.js?v=nav1"></script><script src="navigation.js?v=hz1"></script><script src="kernel.js?v=gpufix2"></script><script src="accelerate.js?v=hz1"></script><script src="presentation.js?v=hz1"></script><script src="graphics.js?v=hz1"></script><script src="catalog.js?v=gpufix1"></script><script src="app.js?v=hz1"></script>
 </html>

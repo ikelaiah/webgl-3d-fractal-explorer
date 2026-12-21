@@ -13,7 +13,7 @@ function previewTransform(s,to){
     ...axis(s.right),...axis(s.up),...axis(s.forward),
     s.w,s.h,s.scale,s.lift,to.scale,to.lift,warp?1:0,s.filmic===false?0:1,
     2**(.57*white),2**(-.1*Math.abs(white)),2**(-.64*white),2**(s.exposure??0),
-    s.contrast??1,s.vignette||0,0,0])
+    s.contrast??1,s.vignette||0,s.shift?.[0]||0,-(s.shift?.[1]||0)])
 }
 
 // Solve for the source texel along the new camera ray using two depth
@@ -49,7 +49,7 @@ function glPresentation(gl,canvas,textures){
         float t=(abs(z)-p[2].w)/ray.z;
         if(t<=0.||z==0.)return pixel;
         vec2 a=(vec2(p[0].w,p[1].w)+t*ray.xy)/(abs(z)*p[3].z);
-        q=size*.5+size.y*vec2(a.x,-a.y-p[3].w);
+        q=size*.5+size.y*vec2(a.x,-a.y-p[3].w)-p[6].zw;
         if(any(lessThan(q,vec2(0)))||any(greaterThanEqual(q,size)))return pixel;
         float nextZ=texelFetch(depths,ivec2(q),0).w;
         if(z*nextZ<=0.||abs(z-nextZ)>.18*abs(z))return pixel;
