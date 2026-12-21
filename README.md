@@ -14,7 +14,7 @@ Explore 15 fractal families with three variations each. Orbit and zoom in **Norm
 - **Offline** — On the [v0.2.0 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.0), choose **Source code (zip)** under **Assets**. Extract `Forma.html` and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
 - **From source** — Clone the repository or extract the source ZIP, then open `index.html` from the repository root. Keep the accompanying files and folders together. No package installation, build step or server is required.
 
-For a first Studio render, choose **Shape → Apollonian gasket**. It opens in white porcelain. Drag to orbit, then try **Lighting → Preset → Dramatic**. Leave quality on **Interactive** while composing, switch to **Photo** to refine, and use **Save image** to export.
+For a first Studio render, choose **Shape → Apollonian gasket**. It opens in white porcelain. Click **Studio** or press **S**, drag to orbit, then try **Lighting → Preset → Dramatic**. Leave quality on **Interactive** while composing, switch to **Photo** to refine, and use **Save image** to export.
 
 On Windows, Forma automatically checks for hardware WebGL 2 and falls back to CPU. See [Windows and browser compatibility](#windows-and-browser-compatibility) for the engine controls and troubleshooting.
 
@@ -38,7 +38,7 @@ Under **Shape**, click **Fractal** to collapse or expand the gallery. Choose a v
 
 ## Studio photography
 
-Try **Apollonian gasket** with **Neutral** and **Carrara marble**. In **Lighting**, set **Preset** to **Museum** and **Environment** to **Art gallery**. Open **Set & pedestal** and select **White stone** for the pedestal. Choose **Photo** for a progressively refined image. For metal, try **Kleinian groups**, **Brushed gold** and **Jewellery studio**, with the environment intensity around 40%.
+In **Studio**, try **Apollonian gasket** with **Neutral** and **Carrara marble**. In **Lighting**, set **Preset** to **Museum** and **Environment** to **Art gallery**. Open **Set & pedestal** and select **White stone** for the pedestal. Choose **Photo** for a progressively refined image. For metal, try **Kleinian groups**, **Brushed gold** and **Jewellery studio**, with the environment intensity around 40%.
 
 ![Nine sculptures rendered with different Studio environments and materials](examples/studio-scenes.png)
 
@@ -127,7 +127,7 @@ The diagnostic layers visualize individual components. Their sum can differ from
 
 ## Fractal gallery
 
-The first six shapes work in either mode. Selecting any of the remaining nine opens Studio. Returning to the first six restores your previous mode. Press **S** to switch modes. The [Apollonian gasket](#3d-apollonian-gasket) also starts with a neutral palette and white porcelain.
+Forma starts in **Normal**. Switching between any of the 15 shapes keeps your chosen mode, including **Studio**. Press **S** to switch modes. Opening a saved scene restores its saved mode. The [Apollonian gasket](#3d-apollonian-gasket) also starts with a neutral palette and white porcelain.
 
 | Shape | Geometry | Variations |
 | --- | --- | --- |
@@ -151,7 +151,7 @@ These are finite renderings. Dodecahedral clusters and Pyramid peaks use stepped
 
 ## Mandelbox
 
-Select **Mandelbox** to open it in Studio lighting with the current palette and finish. The formula repeatedly reflects points through the faces of a cube, folds them through a sphere, and scales them. Choose **Classic** for recessed panels, **Citadel** for stepped towers, or **Inverted** for a negative scale and rounded cavities. Double-click a detail to move toward it.
+Select **Mandelbox** to use the current palette and finish. The formula repeatedly reflects points through the faces of a cube, folds them through a sphere, and scales them. Choose **Classic** for recessed panels, **Citadel** for stepped towers, or **Inverted** for a negative scale and rounded cavities. Double-click a detail to move toward it.
 
 ## Color and material presets
 
@@ -171,7 +171,7 @@ Under **Surface imperfections**, choose scratches, pores, fingerprints, cracked 
 
 ## 3D Apollonian gasket
 
-Select **Apollonian gasket** below the six original shapes. It opens with **Neutral**, **White porcelain**, and **Studio** lighting. When you leave the gasket, the previous palette and finish return. Any palette or finish you explicitly changed carries over independently. Returning to the first two rows restores the previous lighting mode.
+Select **Apollonian gasket** below the six original shapes. It starts with the **Neutral** palette and **White porcelain** finish. When you leave the gasket, the previous palette and finish return. Any palette or finish you explicitly changed carries over independently.
 
 - **Tetrahedral** starts with four mutually tangent spheres and recursively fills the gaps.
 - **Open lattice** removes the four largest spheres so you can look inside.

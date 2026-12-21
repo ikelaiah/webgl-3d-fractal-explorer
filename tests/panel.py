@@ -44,6 +44,38 @@ def exercise(browser, url, width, height, mobile):
         page.mouse.up()
         assert page.evaluate('pointers.size === 0')
 
+    # Changing shapes preserves the viewing mode, even when applying
+    # and restoring the gasket's temporary palette and finish.
+    def check_gallery(expected_studio):
+        assert page.evaluate("""expected=>{
+            const buttons=[...document.querySelectorAll('#shapes button')]
+            for(const [i,button] of buttons.entries()){
+                button.click()
+                if(kind!==i||studio!==expected||$('#qualityRow').hidden===expected)return false
+                if(shapes[i].porcelain){
+                    if(theme!==neutral||material!=='porcelain')return false
+                }else if(theme!==0||material!=='classic')return false
+            }
+            return buttons.length===15
+        }""", expected_studio)
+
+    check_gallery(False)
+    click('[data-icon="studio"]')
+    check_gallery(True)
+    click('[data-icon="normal"]')
+    click('#shapes [title="Apollonian gasket"]')
+    assert page.evaluate('''async()=>{
+        const normal=library.capture()
+        setStudio(true)
+        const lit=library.capture()
+        await library.restore(normal)
+        if(studio||kind!==normal.kind)return false
+        await library.restore(lit)
+        return studio&&kind===lit.kind
+    }''')
+    click('[data-icon="normal"]')
+    click('#shapes [title="Mandelbulb"]')
+    assert page.evaluate('!studio')
     tab('surfacePanel')
     click('#materials [title="White porcelain"]')
     assert page.evaluate("material==='porcelain'")
@@ -53,7 +85,7 @@ def exercise(browser, url, width, height, mobile):
     tab('cameraPanel')
     tab('geometry')
     click('#shapes [title="Menger sponge"]')
-    assert page.evaluate('kind===1')
+    assert page.evaluate('kind===1&&studio')
     page.locator('#variant').select_option(index=1)
     assert page.evaluate('variant===1')
     click('#shapes [title="Mandelbulb"]')

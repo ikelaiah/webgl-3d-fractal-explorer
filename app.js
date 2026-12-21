@@ -236,15 +236,13 @@ function setMaterial(id){
 }
 let previousLook
 function choose(i){
-  if(shapes[i].studio){
-    previousLook??={theme,material,studio}
-    setTheme(shapes[i].porcelain?neutral:previousLook.theme)
-    setMaterial(shapes[i].porcelain?'porcelain':previousLook.material)
-    setStudio(true)
+  if(shapes[i].porcelain){
+    previousLook??={theme,material}
+    setTheme(neutral)
+    setMaterial('porcelain')
   }else if(previousLook){
     setTheme(previousLook.theme)
     setMaterial(previousLook.material)
-    setStudio(previousLook.studio)
     previousLook=null
   }
   kind=i;variant=0;home()
