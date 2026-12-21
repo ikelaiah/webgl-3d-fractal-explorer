@@ -12,16 +12,44 @@
 <main>
 <canvas id="view" tabindex="0" aria-label="3D fractal. Drag to orbit, scroll to zoom, double click to focus."></canvas>
 <aside>
+<div class="panel-head">
 <div class="line title"><i data-icon="tune"></i>Controls<button title="Hide controls" data-icon="right"></button></div>
-<section>
+<div id="panels" role="group" aria-label="Controls">
+<button aria-controls="geometry" aria-pressed="true">Shape</button>
+<button aria-controls="surfacePanel" aria-pressed="false">Material</button>
+<button aria-controls="lighting" aria-pressed="false">Lighting</button>
+</div></div>
+<section id="geometry">
 <details id="gallery" open>
 <summary>Fractal <span id="shapeName"></span></summary>
 <div id="shapes" role="group" aria-label="Fractals"></div>
 </details>
 <label class="line variation">Variation<select id="variant"></select></label>
-<h2>Color &amp; material <output id="theme"></output></h2><div id="colors" role="group" aria-label="Color and material presets"></div>
 <div id="ranges"></div>
 <label class="line"><i data-icon="rotate"></i>Auto-rotate<input type="checkbox" id="spin"></label>
+</section>
+<section id="surfacePanel" hidden>
+<h2>Color palette <output id="theme"></output></h2>
+<div id="colors" role="group" aria-label="Color palettes"></div>
+<h2>Material <output id="finishName"></output></h2>
+<div id="materials" role="group" aria-label="Material finishes"></div>
+<p class="note">Choose Neutral to see the material’s natural color, or tint it with any palette.</p>
+</section>
+<section id="lighting" hidden>
+<div id="normalLight"><button class="action" id="openStudio">Switch to Studio</button></div>
+<div id="studioLights" hidden>
+<label class="line variation">Preset<select id="preset"></select></label>
+<div id="lights"></div>
+<details class="adjust"><summary>Light positions</summary>
+<div id="sourceSelect" role="group" aria-label="Position light"></div>
+<div id="positions"></div></details>
+<details class="adjust" open><summary>Shadows &amp; floor</summary><div id="ground"></div></details>
+<details class="adjust" open><summary>Backdrop &amp; tone</summary>
+<label class="line variation">Backdrop<select id="background"><option>Gradient</option><option>Solid</option></select></label>
+<div id="skyColors" class="line"></div>
+<div id="tone"></div></details>
+<button class="action" id="resetLights">Reset Studio lighting</button>
+</div>
 </section>
 </aside>
 <button data-icon="tune" title="Show controls" hidden></button>
@@ -34,7 +62,7 @@
 </main>
 <dialog><form method="dialog"><button data-icon="close" title="Close"></button></form>
 <h1>Explore in 3D</h1>
-<p>Studio suspends the fractal over a matte floor. Adjust Key light and Fill light separately. Double-click either slider to restore its default (35 for key, 20 for fill). Press S to switch modes.</p>
+<p>Choose a palette and finish independently under Material. Use Neutral for untinted finishes. Press S to switch to Studio, then open Lighting to adjust the three lights, floor and backdrop. Double-click a lighting slider to restore its default.</p>
 <p>Drag or use the arrow keys to orbit. Shift-drag or right-drag to pan. Pinch or scroll over a feature to move closer.</p>
 <p>Double-click a surface to center it and zoom in. Use + and − to zoom, R to reset the camera, and H to toggle controls.</p>
 <p>Press Z or click Auto-zoom to travel toward the center. Choose how many seconds each doubling takes. Scroll, pinch or press Z again to stop. Auto-rotate can run at the same time.</p>

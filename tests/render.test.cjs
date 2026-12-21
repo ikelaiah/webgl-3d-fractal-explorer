@@ -144,7 +144,7 @@ test('Studio key and fill independently illuminate the object and floor', () => 
 test('Normal lighting is independent of Studio settings', () => {
   const s=camera(6,false)
   const original=renderer(s).tile(0,s.h)
-  assert.deepEqual(renderer({...s,keyLight:0,fillLight:70}).tile(0,s.h),original)
+  assert.deepEqual(renderer({...s,keyLight:0,fillLight:70,rimLight:0,softness:1,occlusion:0,reflection:1,exposure:1,contrast:.5}).tile(0,s.h),original)
   assert.notDeepEqual(renderer({...s,light:.1}).tile(0,s.h),original)
 })
 
@@ -167,4 +167,69 @@ additions.forEach(([name],i)=>{
       depths.push(depth)
     }
   })
+})
+
+const finishes=['classic','porcelain','chrome','gold','obsidian','glass','jade','pearl','black','satin','neon','copper']
+const neutral=Array(3).fill([255,255,255])
+function renderSample(scene){
+  const s={...scene,w:43,h:43,refH:43}
+  const depth=new Float32Array(s.w*s.h)
+  const pixels=renderer(s).tile(0,s.h,depth)
+  return {pixels,depth}
+}
+for(const studio of [false,true]){
+  test((studio?'Studio':'Normal')+' accepts independent palette tints on every finish',()=>{
+    const s=camera(6,studio)
+    const images=[]
+    const {depth}=renderSample(s)
+    for(const material of finishes){
+      const tinted=renderSample({...s,material})
+      const plain=renderSample({...s,material,palette:neutral})
+      assert.deepEqual(tinted.depth,depth)
+      assert.deepEqual(plain.depth,depth)
+      const differs=other=>depth.some((d,i)=>d>0 && Math.abs(plain.pixels[4*i]-other[4*i])>3)
+      assert.ok(differs(tinted.pixels),material+' did not respond to the palette')
+      assert.ok(images.every(differs),material+' duplicates another finish')
+      images.push(plain.pixels)
+    }
+  })
+}
+
+test('Each Studio light responds independently to its color and position',()=>{
+  const s={...camera(6,true),keyLight:0,fillLight:0,rimLight:0}
+  const off=renderSample(s)
+  for(const source of ['key','fill','rim']){
+    const red={...s,[source+'Light']:70,[source+'Color']:[1,0,0]}
+    const {pixels,depth}=renderSample(red)
+    const moved=renderSample({...red,[source+'Position']:[-3,1,2]})
+    assert.ok(pixels.every((v,i)=>i%4===0 || v===off.pixels[i]),source+' changed another channel')
+    for(const side of [1,-1]){
+      assert.ok(depth.some((d,i)=>d*side>0 && pixels[4*i]>off.pixels[4*i]+5))
+      assert.ok(depth.some((d,i)=>d*side>0 && Math.abs(pixels[4*i]-moved.pixels[4*i])>5))
+    }
+  }
+})
+
+test('Floating height moves the floor, and reflection changes only its shading',()=>{
+  const s={...camera(7,true),height:1.5,reflection:0}
+  const {pixels,depth}=renderSample(s)
+  const higher=renderSample({...s,height:2.8})
+  const mirror=renderSample({...s,reflection:1})
+  assert.deepEqual(mirror.depth,depth)
+  assert.ok(depth.some((d,i)=>d<0 && higher.depth[i]<d-.1))
+  assert.ok(depth.every((d,i)=>d<0 || higher.depth[i]===d))
+  assert.ok(pixels.every((v,i)=>depth[i>>2]<0 || v===mirror.pixels[i]))
+  assert.ok(pixels.some((v,i)=>Math.abs(v-mirror.pixels[i])>10))
+})
+
+test('Studio backdrop, shadow and tone controls adjust shading without changing geometry',()=>{
+  const s={...camera(0,true),material:'satin'}
+  const {pixels,depth}=renderSample(s)
+  for(const [key,value] of Object.entries({
+    backgroundTop:[1,0,0],backgroundBottom:[0,1,0],softness:1,occlusion:0,exposure:-1,contrast:1.5
+  })){
+    const changed=renderSample({...s,[key]:value})
+    assert.deepEqual(changed.depth,depth)
+    assert.ok(pixels.some((v,i)=>Math.abs(v-changed.pixels[i])>5),key)
+  }
 })

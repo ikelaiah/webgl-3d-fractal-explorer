@@ -24,7 +24,7 @@ const themes=[
  ['Lagoon','#08307c','#05cdda','#f6fda4'],
  ['Orchid','#32184f','#db45ed','#ffce65'],
  ['Silver','#424951','#a0a9b2','#ffffff'],
- ['White porcelain','#eef2f7','#fffdfa','#fffdf9']
+ ['Neutral','#ffffff','#ffffff','#ffffff']
 ]
 // The array index is the shape ID used by both distance fields.
 const shapes=[
@@ -44,7 +44,8 @@ const shapes=[
   {name:'3D Koch snowflake',variants:['Octahedral','Pyramid peaks','Rotated folds'],yaw:0.43,pitch:0.36,width:0.96,studio:true},
   {name:'Amazing Surf',variants:['Breaking wave','Terraces','Whirlpool'],yaw:0.43,pitch:0.36,width:0.96,studio:true},
 ]
-const porcelain=themes.findIndex(([name])=>name==='White porcelain')
+const neutral=themes.findIndex(([name])=>name==='Neutral')
+let material='classic'
 const julias=[[-.2,.7,0,0],[-.65,.32,.28,.12],[-.54,-.48,.21,.23]]
 let variant=0,targetYaw,targetPitch,targetZoom
 const view=$('#view'),ctx=view.getContext('2d'),spin=$('#spin'),engine=$('#engine')
@@ -61,11 +62,15 @@ function home(){
   center=[0,0,0];distance=3.85;zoom=1;historyStack=[]
 }
 home()
-function slider(name,min,max,value,unit=''){
+function slider(name,min,max,value,unit='',parent=$('#ranges'),step=1){
   const label=document.createElement('label')
   label.innerHTML=name+'<output></output><input type="range" min="'+min+'" max="'+max+'" value="'+value+'">'
-  $('#ranges').append(label)
+  label.className='range'
+  parent.append(label)
   const input=label.lastChild
+  input.step=step
+  input.sync=sync
+  input.value=value
   function sync(){
     label.firstElementChild.value=input.value+unit
     input.style.setProperty('--v',100*(input.value-min)/(max-min)+'%')
@@ -75,12 +80,134 @@ function slider(name,min,max,value,unit=''){
   input.oninput=()=>{sync();request()}
   return input
 }
-const power=slider('Power',2,16,8),twist=slider('Twist',-120,120,0,'°'),detail=slider('Base iterations',3,30,14),light=slider('Light intensity',10,180,100,'%')
-const keyLight=slider('Key light',0,70,35),fillLight=slider('Fill light',0,70,20)
-for(const input of [keyLight,fillLight]){
-  input.parentElement.hidden=true
-  input.ondblclick=()=>{input.value=input.defaultValue;input.oninput()}
+const power=slider('Power',2,16,8),twist=slider('Twist',-120,120,0,'°'),detail=slider('Base iterations',3,30,14)
+const light=slider('Light intensity',10,180,100,'%', $('#normalLight'))
+light.ondblclick=()=>{light.value=100;light.oninput()}
+const rgb=hex=>hex.slice(1).match(/../g).map(v=>parseInt(v,16)/255)
+const presets={
+  'Product photography':{
+    key:[35,'#ffffff',-2.3,3.6,2.85],fill:[20,'#ffffff',3.65,3.5,-.35],rim:[14,'#e1f2ff',.4,2.6,-3.5],
+    softness:40,occlusion:100,reflection:0,height:1.55,top:'#59616f',bottom:'#bac2ce',exposure:0,contrast:100
+  },
+  'Dramatic':{
+    key:[51,'#ffd6ab',-3.8,2.4,1.8],fill:[5,'#a7bfff',3,1,2],rim:[46,'#86c5ff',2.8,2,-2.6],
+    softness:16,occlusion:135,reflection:24,height:1.78,top:'#060816',bottom:'#414964',exposure:-.3,contrast:115
+  },
+  'Museum':{
+    key:[44,'#ffe3be',-1.5,4.5,1.4],fill:[12,'#fff4e5',3.8,2.5,1],rim:[18,'#ffc990',-.7,3,-3],
+    softness:55,occlusion:120,reflection:6,height:1.5,top:'#292017',bottom:'#ac947d',exposure:.1,contrast:105
+  },
+  'Softbox':{
+    key:[30,'#fffafa',-3,3,3],fill:[24,'#e5efff',3,3,2],rim:[20,'#ffffff',0,3,-3],
+    softness:95,occlusion:64,reflection:14,height:1.68,top:'#bac8d4',bottom:'#f4f5fa',exposure:.25,contrast:90
+  },
+  'Dark studio':{
+    key:[27,'#e3eeff',-2.6,2.8,3.2],fill:[7,'#b4cfff',3,1.8,.4],rim:[48,'#d5fff8',1,1.7,-3.5],
+    softness:48,occlusion:120,reflection:47,height:1.6,top:'#03050a',bottom:'#26313d',exposure:-.25,contrast:108
+  }
 }
+const preset=$('#preset'),background=$('#background'),bindings=[]
+for(const name of [...Object.keys(presets),'Custom'])preset.add(new Option(name,name))
+preset.lastChild.disabled=true
+const defaults=Object.values(presets)[0]
+function editLighting(){
+  preset.value='Custom'
+  request()
+}
+function bind(input,get){
+  bindings.push({input,get})
+  input.oninput=()=>{input.sync?.();editLighting()}
+  input.ondblclick=()=>{input.value=get(defaults);input.oninput()}
+  return input
+}
+function colorInput(name,get){
+  const input=document.createElement('input')
+  input.type='color';input.title=name
+  input.setAttribute('aria-label',name)
+  return bind(input,get)
+}
+function group(parent){
+  const el=document.createElement('div')
+  parent.append(el)
+  return el
+}
+function line(parent){
+  const el=group(parent)
+  el.className='line'
+  return el
+}
+const lights=['Key','Fill','Rim'].map((name,index)=>{
+  const key=name.toLowerCase(),row=line($('#lights'))
+  const strength=bind(slider(name+' light',0,70,defaults[key][0],'',row),p=>p[key][0])
+  const color=colorInput(name+' color',p=>p[key][1])
+  row.append(color)
+  const button=document.createElement('button'),panel=group($('#positions'))
+  panel.hidden=index!==0
+  button.textContent=name
+  button.setAttribute('aria-pressed',!index)
+  button.onclick=()=>{
+    select('#sourceSelect',index)
+    for(const item of $('#positions').children)item.hidden=item!==panel
+  }
+  $('#sourceSelect').append(button)
+  const position=['X','Y','Z'].map((axis,i)=>
+    bind(slider(name+' '+axis,i===1?0:-6,6,defaults[key][2+i],'',panel,.05),p=>p[key][2+i]))
+  return {key,strength,color,position}
+})
+function control(name,key,min,max,unit='%',parent='#ground',step=1){
+  return bind(slider(name,min,max,defaults[key],unit,$(parent),step),p=>p[key])
+}
+const softness=control('Shadow softness','softness',0,100)
+const occlusion=control('Ambient occlusion','occlusion',0,200)
+const reflection=control('Floor reflection','reflection',0,100)
+const height=control('Floating height','height',1.5,3,'', '#ground',.05)
+const exposure=control('Exposure','exposure',-2,2,' EV','#tone',.05)
+const contrast=control('Contrast','contrast',50,160,'%','#tone')
+const sky=['Top','Bottom'].map(name=>{
+  const label=document.createElement('label'),el=colorInput(name+' color',p=>p[name.toLowerCase()])
+  label.className='line'
+  label.append(name,el)
+  $('#skyColors').append(label)
+  return el
+})
+function showBackground(){
+  sky[1].parentElement.hidden=background.value==='Solid'
+  sky[0].parentElement.firstChild.textContent=background.value==='Solid'?'Color':'Top'
+}
+background.onchange=()=>{showBackground();editLighting()}
+function applyPreset(name){
+  preset.value=name
+  for(const {input,get} of bindings){
+    input.value=get(presets[name])
+    input.sync?.()
+  }
+  background.value='Gradient'
+  showBackground()
+}
+applyPreset('Product photography')
+preset.onchange=()=>{applyPreset(preset.value);request()}
+$('#resetLights').onclick=()=>{applyPreset('Product photography');request()}
+$('#openStudio').onclick=()=>setStudio(true)
+function studioSettings(){
+  const values={softness:softness.value/100,occlusion:occlusion.value/100,
+    reflection:reflection.value/100,height:+height.value,exposure:+exposure.value,
+    contrast:contrast.value/100,backgroundTop:rgb(sky[0].value),
+    backgroundBottom:rgb(sky[background.value==='Solid'?0:1].value)}
+  for(const {key,strength,color,position} of lights){
+    values[key+'Light']=+strength.value
+    values[key+'Color']=rgb(color.value)
+    values[key+'Position']=position.map(axis=>+axis.value)
+  }
+  return values
+}
+const panels=Array.from($('#panels').children)
+panels.forEach((button,i)=>{
+  button.onclick=()=>{
+    select('#panels',i)
+    for(const item of panels)document.getElementById(item.getAttribute('aria-controls')).hidden=item!==button
+    $('aside').scrollTop=0
+  }
+})
 // Keep the orbit pivot on the same material point when the twist changes.
 let previousTwist=0
 const syncTwist=twist.oninput
@@ -101,9 +228,10 @@ twist.oninput=()=>{
 twist.ondblclick=()=>{twist.value=0;twist.oninput()}
 const add=(a,b,t)=>a.map((x,i)=>x+b[i]*t)
 function scene(){
+  const lighting=studio?studioSettings():{}
   // Keep the studio camera above its floor without limiting close orbits.
   if(studio){
-    const limit=Math.asin(Math.max(-1,Math.min(1,(-1.45-center[1])/distance)))
+    const limit=Math.asin(Math.max(-1,Math.min(1,(.1-lighting.height-center[1])/distance)))
     pitch=Math.max(pitch,limit)
     targetPitch=Math.max(targetPitch,limit)
   }
@@ -113,9 +241,8 @@ function scene(){
   const compact=view.clientHeight<560
   const width=shapes[kind].width
   const shift=(studio ? .078 : 0)+(compact ? .045 : 0)
-  return {studio,porcelain:theme===porcelain,lift:shift/zoom,key:[studio,kind,variant,twist.value,power.value,detail.value,light.value,keyLight.value,fillLight.value,theme].join('/'),variant,julia:julias[variant],twist:+twist.value*Math.PI/180,forward,right,up,distance,eye:add(center,forward,-distance),kind,power:+power.value,iterations:+detail.value+Math.floor(Math.log2(zoom)*(kind===0?2:1)),
+  return {studio,material,...lighting,lift:shift/zoom,key:[studio,kind,variant,twist.value,power.value,detail.value,light.value,material,theme,JSON.stringify(lighting)].join('/'),variant,julia:julias[variant],twist:+twist.value*Math.PI/180,forward,right,up,distance,eye:add(center,forward,-distance),kind,power:+power.value,iterations:+detail.value+Math.floor(Math.log2(zoom)*(kind===0?2:1)),
     scale:Math.max(studio?1.12:.87,Math.min(1.36,(studio?570:480)/view.clientHeight),width,width/aspect),light:light.value/100,
-    keyLight:+keyLight.value,fillLight:+fillLight.value,
     palette:themes[theme].slice(1).map(c=>c.slice(1).match(/../g).map(v=>parseInt(v,16)))}
 }
 function select(container,index){
@@ -126,14 +253,21 @@ function setTheme(i){
   $('#theme').value=themes[i][0]
   select('#colors',i)
 }
+function setMaterial(id){
+  material=id
+  $('#finishName').value=materials[id].name
+  select('#materials',Object.keys(materials).indexOf(id))
+}
 let previousLook
 function choose(i){
   if(shapes[i].studio){
-    previousLook??={theme,studio}
-    setTheme(shapes[i].porcelain?porcelain:previousLook.theme)
+    previousLook??={theme,material,studio}
+    setTheme(shapes[i].porcelain?neutral:previousLook.theme)
+    setMaterial(shapes[i].porcelain?'porcelain':previousLook.material)
     setStudio(true)
   }else if(previousLook){
     setTheme(previousLook.theme)
+    setMaterial(previousLook.material)
     setStudio(previousLook.studio)
     previousLook=null
   }
@@ -163,7 +297,7 @@ choose(0)
 themes.forEach(([name,...colors],i)=>{
   const b=document.createElement('button')
   b.title=name;b.style.background='linear-gradient(115deg,'+colors.join(',')+')'
-  if(i===porcelain){b.className='porcelain';b.textContent=name}
+  if(i===neutral){b.className='neutral';b.textContent=name}
   b.setAttribute('aria-label',name)
   b.onclick=()=>{
     if(previousLook)previousLook.theme=i
@@ -173,6 +307,24 @@ themes.forEach(([name,...colors],i)=>{
   $('#colors').append(b)
 })
 setTheme(0)
+for(const [id,finish] of Object.entries(materials)){
+  const b=document.createElement('button'),c=makeCanvas()
+  b.title=finish.name;b.setAttribute('aria-label',finish.name)
+  c.width=c.height=72
+  const color=id==='neon'?[46,233,203]:[255,255,255]
+  const sample={...scene(),material:id,sample:true,studio:true,eye:[0,0,3.85],forward:[0,0,-1],
+    right:[1,0,0],up:[0,1,0],w:72,h:72,scale:.62,lift:0,palette:[color,color,color]}
+  const pixels=renderer(sample).tile(0,72)
+  c.getContext('2d').putImageData(new ImageData(pixels,72),0,0)
+  b.append(c,finish.name)
+  b.onclick=()=>{
+    if(previousLook)previousLook.material=id
+    setMaterial(id)
+    request()
+  }
+  $('#materials').append(b)
+}
+setMaterial('classic')
 
 // Keep WebGL separate from the display canvas so a context loss can switch to 2D immediately.
 const surface=makeCanvas()
@@ -204,7 +356,7 @@ surface.addEventListener('webglcontextrestored',()=>{
 if(new URLSearchParams(location.search).get('renderer')!=='cpu')init()
 manual=!gpu||gpu.software
 updateEngine()
-const workerURL=URL.createObjectURL(new Blob([mandelboxSettings.toString(),'\n',gasketSpheres.toString(),'\n',renderer.toString(),`
+const workerURL=URL.createObjectURL(new Blob(['const materials='+JSON.stringify(materials)+'\n',appearance.toString(),'\n',mandelboxSettings.toString(),'\n',gasketSpheres.toString(),'\n',renderer.toString(),`
 onmessage=({data:{id,s,start,end}})=>{
  const depth=new Float32Array(s.w*(end-start))
  const pixels=renderer(s).tile(start,end,depth)
@@ -349,8 +501,8 @@ function request(){
 document.addEventListener('visibilitychange',()=>{lastTick=0})
 function setStudio(enabled){
   studio=enabled
-  light.parentElement.hidden=studio
-  keyLight.parentElement.hidden=fillLight.parentElement.hidden=!studio
+  $('#normalLight').hidden=studio
+  $('#studioLights').hidden=!studio
   document.body.classList.toggle('studio',studio)
   select('#modes',Number(studio))
   request()
@@ -374,7 +526,7 @@ on('help',()=>$('dialog').showModal())
 on('full',()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen())
 on('camera',()=>{
   const a=document.createElement('a')
-  a.download=(studio?'Forma-Studio-':'Forma-')+shapes[kind].name+'-'+shapes[kind].variants[variant]+'-'+themes[theme][0]+'.png'
+  a.download=(studio?'Forma-Studio-':'Forma-')+shapes[kind].name+'-'+shapes[kind].variants[variant]+'-'+themes[theme][0]+'-'+materials[material].name+'.png'
   a.href=(surface.hidden?view:surface).toDataURL();a.click()
 })
 spin.onchange=request

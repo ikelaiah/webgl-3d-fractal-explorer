@@ -16,7 +16,7 @@ function createGPU(canvas) {
   uniform vec3 eye,forward,right,up,p0,p1,p2;
   uniform vec4 julia;
   uniform float lift,twist,w,h,refH,scale,camDistance,power,light;
-  uniform int studio,variant,kind,iterations,ballCount,porcelain;
+  uniform int studio,variant,kind,iterations,ballCount;
   uniform vec4 balls[128];
   uniform vec3 boxSettings;
   out vec4 color;
@@ -289,95 +289,164 @@ function createGPU(canvas) {
     p.xz=mat2(co,si,-si,co)*p.xz;
     return raw(p)/(1.+abs(twist)*min(1.5,length(p.xz)));
   }
-  uniform vec4 keyLight,fillLight;
+  uniform vec4 sources[3];
+  uniform vec3 lightColors[3],tint,skyTop,skyBottom;
+  uniform float floorY,reflection,occlusion,exposure,contrast,sharpness;
+  uniform float diffuseWeight,gloss,shine,mirror,edgeStrength;
+  uniform bool metal;
+  uniform int material;
+  ${Object.keys(materials).map((name,i)=>'const int MAT_'+name.toUpperCase()+'='+i+';').join('\n')}
   float visibility(vec3 p,vec3 L,float range,float e){
-    float b=dot(p,L),disc=b*b+(kind>=7||porcelain==1?9.:2.56)-dot(p,p);
+    float b=dot(p,L),disc=b*b+(kind>=7||sharpness<10.?9.:2.56)-dot(p,p);
     if(disc<=0.)return 1.;
     float edge=sqrt(disc),end=min(range,edge-b);
     float t=max(e*3.,-b-edge),vis=1.;
     for(int i=0;i<48&&t<end;i++){
       float d=field(p+t*L);
-      vis=min(vis,(porcelain==1?5.:11.)*d/t);
+      vis=min(vis,sharpness*d/t);
       if(vis<.015)return 0.;
       t+=max(d,e*.5);
     }
     return smoothstep(0.,1.,vis);
   }
-  vec2 lamp(vec3 p,vec3 n,vec3 rd,float e,vec4 source){
-    if(source.w==0.)return vec2(0.);
-    vec3 delta=source.xyz-p;
-    float r2=dot(delta,delta),r=sqrt(r2);
-    vec3 L=delta/r;
-    float diffuse=dot(n,L);
-    if(diffuse<=0.)return vec2(0.);
-    float flux=source.w*visibility(p+2.*e*n,L,r,e)/r2;
-    float spec=max(0.,dot(n,normalize(L-rd)));
-    return flux*vec2(diffuse,porcelain==1?1.65*pow(spec,120.)+.24*pow(spec,22.):.36*pow(spec,42.));
-  }
-  vec3 backdrop(vec3 rd,float floorT){
-    vec3 p=eye+rd*floorT;
-    float radius=length(p.xz),side=dot(rd,right);
-    float wall=169.-130.*clamp(rd.y+.28,-.22,1.)-90.*side*side;
-    float tone=wall;
-    if(radius<8.&&floorT>0.){
-      vec3 n=vec3(0,1,0);
-      vec2 lamps=lamp(p,n,rd,.001,keyLight)+lamp(p,n,rd,.001,fillLight);
-      float l=.22-.08/(1.+radius*radius)+.84*lamps.x;
-      tone=222.*sqrt(l/(1.+.4*l))*(1.-.14/(1.+radius*radius));
-      tone=mix(tone,wall,smoothstep(3.,8.,radius));
+  void illuminate(vec3 p,vec3 n,vec3 rd,float e,bool ground,out vec3 diffuse,out vec3 glossy){
+    diffuse=vec3(0.);glossy=vec3(0.);
+    for(int i=0;i<3;i++){
+      vec4 source=sources[i];
+      if(source.w==0.)continue;
+      vec3 delta=source.xyz-p;
+      float r2=max(.04,dot(delta,delta)),r=sqrt(r2);
+      vec3 L=delta/r;
+      float cosine=dot(n,L);
+      bool wrapped=material==MAT_JADE||material==MAT_GLASS;
+      float lambert=wrapped&&!ground?(cosine+.35)/1.35:cosine;
+      if(lambert<=0.)continue;
+      vec3 flux=lightColors[i]*source.w*visibility(p+2.*e*n,L,r,e)/r2;
+      diffuse+=flux*lambert;
+      if(!ground&&cosine>0.){
+        float hdot=max(0.,dot(n,L-rd)/max(1e-8,length(L-rd)));
+        float spec=shine*pow(hdot,gloss);
+        if(material==MAT_PORCELAIN||material==MAT_BLACK)spec+=.24*pow(hdot,22.);
+        glossy+=flux*spec;
+      }
     }
-    return tone*vec3(.965,.985,1.025)/255.;
+  }
+  vec3 displayRGB(vec3 channel){
+    return studio==0?channel:max(vec3(0.),(channel*sqrt(exposure)-.5)*contrast+.5);
+  }
+  vec3 backdrop(vec3 p,vec3 rd,out float reflectivity){
+    float radius=length(p.xz);
+    float sky=clamp(.38-1.45*rd.y,0.,1.);
+    vec3 value=mix(skyTop,skyBottom,sky);
+    float ground=1.-smoothstep(3.,8.,radius);
+    if(ground>0.){
+      vec3 diffuse,glossy;
+      illuminate(p,vec3(0,1,0),rd,.001,true,diffuse,glossy);
+      vec3 energy=.22-.08/(1.+radius*radius)+.84*diffuse;
+      vec3 tone=1.15*sqrt(energy/(1.+.4*energy))*(1.-.14/(1.+radius*radius));
+      value=mix(value,skyBottom*tone,ground);
+    }
+    reflectivity=ground*reflection;
+    return displayRGB(value);
+  }
+  float environment(vec3 r){
+    float horizon=.04+.65*max(0.,r.y)+.3*max(0.,-r.y);
+    float strip=max(0.,1.-abs(r.x+.68)*5.)*max(0.,1.-abs(r.y-.18))*max(0.,r.z);
+    float panel=max(0.,1.-abs(r.z-.35)*6.)*max(0.,1.-abs(r.y-.36))*max(0.,r.x);
+    return horizon+3.1*strip+2.8*panel+1.9*max(0.,1.-abs(r.y-.66)*4.)+.48*max(0.,1.-abs(r.y+.38)*4.);
+  }
+  vec3 shade(vec3 p,vec3 rd,float e,int steps,float q){
+    e*=1.6;
+    vec2 o=vec2(e,0.);
+    vec3 gradient=vec3(field(p+o.xyy)-field(p-o.xyy),field(p+o.yxy)-field(p-o.yxy),field(p+o.yyx)-field(p-o.yyx));
+    vec3 n=gradient/max(1e-20,length(gradient));
+    float ao=0.;
+    for(int m=1;m<=5;m++){
+      float r=e*pow(2.8,float(m));
+      ao+=max(0.,1.-field(p+n*r)/r);
+    }
+    float facing=clamp(dot(n,-rd),0.,1.);
+    float ambient=max(.12,1.-ao*.17*occlusion);
+    float f=clamp(q*2.45+.24*sin(dot(p,vec3(5,8,3)))+.15,0.,2.);
+    vec3 base=mix(mix(p0,p1,min(f,1.)),p2,max(0.,f-1.))/255.;
+    vec3 diffuse,glossy;
+    if(studio==1){
+      illuminate(p,n,rd,e,false,diffuse,glossy);
+    }else{
+      vec3 L=vec3(0.,.72,0.)-.44*rd-.55*right;
+      float diff=max(0.,dot(n,L));
+      L=normalize(L);
+      float sun=diff>0.?visibility(p+2.*e*n,L,4.,e):0.;
+      if(material==MAT_CLASSIC){
+        float factor=(.34+light*diff*(.58+.42*sun)+.23*(1.-facing))*max(.15,1.-ao*.17)*max(.52,1.-float(steps)*.004);
+        return factor*base+(light*pow(min(1.,diff),14.)*sun*25.+4.)/255.;
+      }
+      diffuse=vec3(light*diff*(.48+.72*sun));
+      glossy=vec3(light*shine*pow(max(0.,dot(n,normalize(L-rd))),gloss)*sun);
+    }
+    vec3 reflected=rd+2.*facing*n;
+    float grain=material==MAT_GOLD?1.+(.11*sin(950.*p.y+12.*sin(17.*p.x))+.05*sin(737.*p.y+11.*p.z))/(1.+150.*e):1.;
+    float edge=pow(1.-facing,4.);
+    vec3 pigment=tint*base*base;
+    if(material==MAT_PEARL)pigment*=.77+.32*cos(10.*facing+vec3(0.,2.094395,4.18879)+1.7*reflected.y);
+    vec3 irradiance=(.24+.12*n.y)*ambient+diffuse*(.45+.55*ambient);
+    vec3 spec=glossy+mirror*environment(reflected)+edgeStrength*edge;
+    if(metal)spec*=tint*(.16+.84*base)*grain;
+    if(material==MAT_OBSIDIAN||material==MAT_BLACK)spec*=.55+.45*base;
+    vec3 linear=pigment*diffuseWeight*irradiance+spec*ambient;
+    if(material==MAT_JADE){
+      float thin=clamp(field(p-.12*n)/.12,0.,1.);
+      linear+=pigment*(.3+.55*thin+.25*(1.-facing))*(.35+.65*ambient);
+    }
+    if(material==MAT_GLASS){
+      float frost=clamp(.38-1.45*(rd.y-.32*n.y),0.,1.);
+      vec3 through=studio==1?mix(skyTop,skyBottom,frost):vec3(.2+.14*frost);
+      linear+=(.15+through*through)*(.2+.8*pigment)*(.5+.5*ambient)*(1.-edge);
+    }
+    if(material==MAT_NEON)linear+=pigment*(1.35+3.8*(1.-facing))*(.65+.35*ambient);
+    return displayRGB(sqrt(linear/(1.+(material==MAT_PORCELAIN?.92:.66)*linear)));
   }
   void main(){
     vec2 uv=(gl_FragCoord.xy-.5*vec2(w,h))/h;
     uv.y-=lift;
     vec3 rd=normalize(forward+scale*(uv.x*right+uv.y*up));
-    float floorT=studio==1&&rd.y<0.?(-1.55-eye.y)/rd.y:1e10;
-    float t=0.,e=0.;
-    vec3 p;
-    for(int i=0;i<180;i++){
-      if(t>=floorT)break;
-      p=eye+t*rd;
-      e=max(.00000022,(t+.015*camDistance)*.46*scale/refH);
-      float dist=field(p);
-      if(dist<e){
-        float q=trap;
-        e*=1.6;
-        vec2 o=vec2(e,0.);
-        vec3 n=normalize(vec3(field(p+o.xyy)-field(p-o.xyy),field(p+o.yxy)-field(p-o.yxy),field(p+o.yyx)-field(p-o.yyx))+1e-15);
-        float ao=0.;
-        for(int m=1;m<=5;m++){
-          float r=e*pow(2.8,float(m));
-          ao+=max(0.,1.-field(p+n*r)/r);
+    float floorT=studio==1&&rd.y<0.?(floorY-eye.y)/rd.y:1e10;
+    vec3 origin=eye,result=vec3(0.);
+    float reflectivity=1.,clearance=1.,glow=0.;
+    // A second pass starts at the floor and follows the reflected ray.
+    for(int pass=0;pass<2;pass++){
+      bool hit=false;
+      float t=0.;
+      for(int i=0;i<180;i++){
+        if(t>min(floorT,8.))break;
+        vec3 p=origin+t*rd;
+        float e=max(.00000022,(t+.015*camDistance)*.46*scale/refH);
+        float dist=field(p);
+        if(dist<e){
+          hit=true;
+          vec3 surface=shade(p,rd,e,i,trap);
+          result=mix(clamp(result,0.,1.),surface,reflectivity);
+          break;
         }
-        float facing=max(0.,dot(n,-rd));
-        float diff=max(0.,n.y*.72+.44*facing-.55*dot(n,right));
-
-        float f=clamp(q*2.45+.24*sin(dot(p,vec3(5,8,3)))+.15,0.,2.);
-        vec3 albedo=mix(mix(p0,p1,min(f,1.)),p2,max(0.,f-1.));
-        if(studio==1){
-          vec2 lamps=lamp(p,n,rd,e,keyLight)+lamp(p,n,rd,e,fillLight);
-          float ambient=max(.12,1.-ao*.17);
-          float irradiance=(.24+.12*n.y)*ambient+lamps.x*(.45+.55*ambient);
-          float spec=(lamps.y+.14*pow(1.-min(1.,facing),4.))*ambient;
-          vec3 base=albedo/255.;
-          vec3 linear=base*base*irradiance*(porcelain==1?1.38:1.)+spec;
-          color=vec4(sqrt(linear/(1.+(porcelain==1 ? .92 : .66)*linear)),1.);
-          return;
-        }
-        vec3 L=normalize(vec3(0.,.72,0.)-.44*rd-.55*right);
-        float sun=diff>0.?visibility(p+2.*e*n,L,4.,e):0.;
-        float shade=(.34+light*diff*(.58+.42*sun)+.23*(1.-facing))*max(.15,1.-ao*.17)*max(.52,1.-float(i)*.004);
-        float shine=light*pow(min(1.,diff),porcelain==1?48.:14.)*sun*(porcelain==1?72.:25.);
-        color=vec4((shade*albedo+shine+4.)/255.,1.);
-        return;
+        if(material==MAT_NEON)clearance=min(clearance,dist);
+        t+=dist*.85;
       }
-      t+=dist*.85;
-      if(t>8.)break;
+      if(pass==1||hit)break;
+      if(material==MAT_NEON)glow=.55*exp(-clearance*16.);
+      if(studio==0){
+        result=(vec3(4,7,12)+vec3(9,17,21)/(1.+9.*dot(uv,uv)))/255.;
+        break;
+      }
+      origin=eye+floorT*rd;
+      origin.y=floorY;
+      result=backdrop(origin,rd,reflectivity);
+      if(reflectivity<=0.)break;
+      floorT=1e10;
+      rd.y=-rd.y;
     }
-    if(studio==1){color=vec4(backdrop(rd,floorT),1.);return;}
-    color=vec4((vec3(4,7,12)+vec3(9,17,21)/(1.+9.*dot(uv,uv)))/255.,1.);
-  }`)
+    color=vec4(result+glow*p1/255.,1.);
+  }
+  `)
   gl.linkProgram(program)
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
   gl.useProgram(program)
@@ -396,11 +465,22 @@ function createGPU(canvas) {
       gl.uniform4fv(loc('balls[0]'),balls)
       gl.uniform1i(loc('ballCount'),balls.length/4)
     }
+    const look=appearance(s)
+    const {finish,id,sources,colors}=look
+    gl.uniform1i(loc('material'),Object.keys(materials).indexOf(id))
+    gl.uniform1i(loc('metal'),finish.metal?1:0)
+    gl.uniform3fv(loc('tint'),finish.tint)
+    gl.uniform1f(loc('diffuseWeight'),finish.diffuse)
+    gl.uniform1f(loc('edgeStrength'),finish.edge)
+    gl.uniform1f(loc('floorY'),look.floor)
+    for(const k of ['gloss','shine','mirror'])gl.uniform1f(loc(k),finish[k])
+    for(const k of ['occlusion','reflection','exposure','contrast','sharpness'])gl.uniform1f(loc(k),look[k])
+    gl.uniform3fv(loc('skyTop'),look.top)
+    gl.uniform3fv(loc('skyBottom'),look.bottom)
     if(s.studio){
-      gl.uniform4f(loc('keyLight'),-2.3,3.6,2.85,s.keyLight??35)
-      gl.uniform4f(loc('fillLight'),3.65,3.5,-.35,s.fillLight??20)
+      gl.uniform4fv(loc('sources[0]'),sources.flat())
+      gl.uniform3fv(loc('lightColors[0]'),colors.flat())
     }
-    gl.uniform1i(loc('porcelain'),s.porcelain?1:0)
     gl.uniform4fv(loc('julia'),s.julia)
     gl.uniform1f(loc('camDistance'),s.distance)
     for(const k of ['lift','twist','power','scale','light','w','h','refH'])gl.uniform1f(loc(k),s[k])

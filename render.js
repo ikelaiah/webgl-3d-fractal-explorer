@@ -1,3 +1,37 @@
+// Shared by the worker renderer, the material swatches and WebGL. Tints are
+// reflectances in linear RGB. Lobe width and strength control the highlights.
+const materials={
+  classic:   {name:'Classic',           tint:[1,1,1],       diffuse:1,   gloss:42,  shine:.36, mirror:0,   edge:.14},
+  porcelain: {name:'White porcelain',   tint:[1,.986,.96],  diffuse:1.38,gloss:120, shine:1.65,mirror:.035,edge:.14},
+  chrome:    {name:'Polished chrome',   tint:[.9,.94,1],    diffuse:.035,gloss:260, shine:3.4, mirror:1,   edge:.08,metal:true},
+  gold:      {name:'Brushed gold',      tint:[1,.55,.12],   diffuse:.35, gloss:85,  shine:2.2, mirror:.7,  edge:.12,metal:true},
+  obsidian:  {name:'Obsidian',          tint:[.026,.019,.05],diffuse:.65,gloss:195, shine:1.8, mirror:.065,edge:.68},
+  glass:     {name:'Frosted glass',     tint:[.75,.92,1],   diffuse:.16, gloss:20,  shine:.38, mirror:.12, edge:.75},
+  jade:      {name:'Jade',              tint:[.12,.76,.41], diffuse:.72, gloss:65,  shine:.52, mirror:.045,edge:.19},
+  pearl:     {name:'Iridescent pearl',  tint:[1,.96,.98],   diffuse:1.06,gloss:108, shine:1.25,mirror:.15, edge:.32},
+  black:     {name:'Black porcelain',   tint:[.013,.017,.021],diffuse:.8,gloss:115, shine:1.95,mirror:.026,edge:.3},
+  satin:     {name:'Satin ceramic',     tint:[.98,.96,.92], diffuse:1.1, gloss:11,  shine:.18, mirror:0,   edge:.07},
+  neon:      {name:'Neon emissive',     tint:[1,1,1],       diffuse:.1,  gloss:60,  shine:.12, mirror:0,   edge:0},
+  copper:    {name:'Copper',            tint:[1,.32,.15],   diffuse:.31, gloss:128, shine:2.6, mirror:.78, edge:.09,metal:true}
+}
+
+function appearance(s){
+  const id=s.material??(s.porcelain?'porcelain':'classic')
+  const finish=materials[id]
+  const softness=s.studio?(s.softness??.4):.4
+  const white=[1,1,1]
+  const sources=[
+    [...(s.keyPosition??[-2.3,3.6,2.85]),s.keyLight??35],
+    [...(s.fillPosition??[3.65,3.5,-.35]),s.fillLight??20],
+    [...(s.rimPosition??[.4,2.6,-3.5]),s.rimLight??14]
+  ]
+  return {finish,id,sources,colors:[s.keyColor??white,s.fillColor??white,s.rimColor??white],
+    top:s.backgroundTop??[.34,.38,.45],bottom:s.backgroundBottom??[.72,.75,.8],
+    floor:-(s.height??1.55),reflection:s.reflection??0,occlusion:s.studio?(s.occlusion??1):1,
+    exposure:2**(s.exposure??0),contrast:s.contrast??1,
+    sharpness:1/(.012+.22*softness)}
+}
+
 // A unit enclosing sphere and four equal tangent spheres form a 3D Descartes
 // configuration. Store each as (signed curvature, curvature * center).
 function gasketSpheres(iterations,variant){
@@ -53,8 +87,9 @@ function mandelboxSettings(variant){
 
 // Workers and main-thread picking share the same distance field.
 function renderer(s) {
-  const {studio,lift=0,variant,twist,julia,kind,power,iterations,eye,forward,right,up,scale,palette,light,keyLight=35,fillLight=20,w,h,refH=h,offsetX=0,offsetY=0,thumb}=s
-  const {abs,min,max,sqrt,sin,cos,acos,atan2,pow,log}=Math
+  const {studio,lift=0,variant,twist,julia,kind,power,iterations,eye,forward,right,up,scale,palette,light,w,h,refH=h,offsetX=0,offsetY=0,thumb}=s
+  const {abs,min,max,sqrt,sin,cos,acos,atan2,pow,log,exp}=Math
+  const {finish,id,sources,colors,top,bottom,floor,reflection,occlusion,exposure,contrast,sharpness}=appearance(s)
   const balls=kind===6?gasketSpheres(iterations,variant):null
   const box=kind===7?mandelboxSettings(variant):null
   let trap
@@ -67,6 +102,7 @@ function renderer(s) {
   function raw(x,y,z,picking) {
     let a=x,b=y,c=z,r=0,d=1,t
     trap=2
+    if(s.sample)return sqrt(x*x+y*y+z*z)-1
     if(kind===8){
       // Invert in the nearest of eight mirror spheres at the corners of a cube.
       const radius2=variant===1?1:4/3
@@ -360,120 +396,186 @@ function renderer(s) {
     let n=sqrt(x*x+y*y+z*z)
     return [x/n,y/n,z/n]
   }
-  function trace(dir,picking=false){
+  let clearance
+  function trace(dir,picking=false,origin=eye,end=8){
+    clearance=1
     let t=0
     for(let i=0;i<(picking?450:180);i++){
-      let x=eye[0]+t*dir[0],y=eye[1]+t*dir[1],z=eye[2]+t*dir[2]
+      let x=origin[0]+t*dir[0],y=origin[1]+t*dir[1],z=origin[2]+t*dir[2]
       let e=max(2e-14,(t+.015*s.distance)*(picking?1e-8:.46*scale/refH))
       // The quaternion and Surf derivative bounds can converge very slowly.
       // Accept a subpixel hit on a difficult ray before abandoning the pick.
       if(picking&&i>=350&&(kind===12||kind===14))e=max(e,1e-5*s.distance)
       let dist=field(x,y,z,picking)
       if(dist<e)return [x,y,z,e,trap,i,t]
+      if(id==='neon')clearance=min(clearance,dist)
       t+=dist*.85
-      if(t>8)break
+      if(t>end)break
     }
   }
   // March from the actual shading point toward each light. The smallest
   // angular clearance along this segment estimates the shadow penumbra.
   function visibility(x,y,z,lx,ly,lz,range,e){
     const b=x*lx+y*ly+z*lz
-    // Allow room for the broad porcelain penumbra beyond the object silhouette.
-    const disc=b*b+(kind>=7||s.porcelain?9:2.56)-x*x-y*y-z*z
+    // Allow room for a broad penumbra beyond the object silhouette.
+    const disc=b*b+(kind>=7||sharpness<10?9:2.56)-x*x-y*y-z*z
     if(disc<=0)return 1
     const edge=sqrt(disc),end=min(range,edge-b)
     let t=max(e*3,-b-edge),vis=1
     for(let i=0;i<48&&t<end;i++){
       const d=field(x+t*lx,y+t*ly,z+t*lz)
-      vis=min(vis,(s.porcelain?5:11)*d/t)
+      vis=min(vis,sharpness*d/t)
       if(vis<.015)return 0
       t+=max(d,e*.5)
     }
     return vis*vis*(3-2*vis)
   }
-  function lamp(x,y,z,a,b,c,dir,e,px,py,pz,watts,ground){
-    if(!watts)return [0,0]
-    let lx=px-x,ly=py-y,lz=pz-z
-    const r2=lx*lx+ly*ly+lz*lz,r=sqrt(r2)
-    lx/=r;ly/=r;lz/=r
-    const diffuse=max(0,a*lx+b*ly+c*lz)
-    if(!diffuse)return [0,0]
-    const power=watts*visibility(x+2*e*a,y+2*e*b,z+2*e*c,lx,ly,lz,r,e)/r2
-    if(ground)return [diffuse*power,0]
-    const hx=lx-dir[0],hy=ly-dir[1],hz=lz-dir[2]
-    const spec=max(0,(a*hx+b*hy+c*hz)/max(1e-8,sqrt(hx*hx+hy*hy+hz*hz)))
-    return [diffuse*power,power*(s.porcelain?1.65*pow(spec,120)+.24*pow(spec,22):pow(spec,42)*.36)]
+  // RGB light accumulated separately for diffuse and glossy response.
+  const diffuse=[0,0,0],glossy=[0,0,0]
+  function illuminate(x,y,z,a,b,c,dir,e,ground){
+    diffuse.fill(0);glossy.fill(0)
+    for(let i=0;i<3;i++){
+      const source=sources[i]
+      if(!source[3])continue
+      let lx=source[0]-x,ly=source[1]-y,lz=source[2]-z
+      const r2=max(.04,lx*lx+ly*ly+lz*lz),r=sqrt(r2)
+      lx/=r;ly/=r;lz/=r
+      const cosine=a*lx+b*ly+c*lz
+      const wrapped=id==='jade'||id==='glass'
+      const lambert=wrapped&&!ground?(cosine+.35)/1.35:cosine
+      if(lambert<=0)continue
+      const vis=visibility(x+2*e*a,y+2*e*b,z+2*e*c,lx,ly,lz,r,e)
+      const power=source[3]*vis/r2
+      let spec=0
+      if(!ground&&cosine>0){
+        const hx=lx-dir[0],hy=ly-dir[1],hz=lz-dir[2]
+        const half=max(0,(a*hx+b*hy+c*hz)/max(1e-8,sqrt(hx*hx+hy*hy+hz*hz)))
+        spec=finish.shine*pow(half,finish.gloss)
+        if(id==='porcelain'||id==='black')spec+=.24*pow(half,22)
+      }
+      for(let l=0;l<3;l++){
+        const flux=power*colors[i][l]
+        diffuse[l]+=flux*lambert
+        glossy[l]+=flux*spec
+      }
+    }
+  }
+  function display(channel){
+    if(!studio)return channel
+    return max(0,(channel*sqrt(exposure)-.5)*contrast+.5)
   }
   function backdrop(dir,floorT,pixels,k){
     const x=eye[0]+floorT*dir[0],z=eye[2]+floorT*dir[2]
     const radius=sqrt(x*x+z*z)
-    const wall=169-130*max(-.22,min(1,dir[1]+.28)) - 90*(dir[0]*right[0]+dir[2]*right[2])**2
-    let tone=wall
-    if(radius<8&&floorT>0){
-      const key=lamp(x,-1.55,z,0,1,0,dir,.001,-2.3,3.6,2.85,keyLight,true)
-      const fill=lamp(x,-1.55,z,0,1,0,dir,.001,3.65,3.5,-.35,fillLight,true)
-      const l=.22-.08/(1+radius*radius)+.84*(key[0]+fill[0])
-      const blend=min(1,max(0,(radius-3)/5))
-      tone=222*sqrt(l/(1+.4*l))*(1-.14/(1+radius*radius))
-      tone+=(wall-tone)*blend*blend*(3-2*blend)
+    const sky=min(1,max(0,.38-1.45*dir[1]))
+    const blend=min(1,max(0,(radius-3)/5))
+    const ground=1-blend*blend*(3-2*blend)
+    if(ground>0)illuminate(x,floor,z,0,1,0,dir,.001,true)
+    for(let l=0;l<3;l++){
+      let value=top[l]+(bottom[l]-top[l])*sky
+      if(ground>0){
+        const energy=.22-.08/(1+radius*radius)+.84*diffuse[l]
+        const tone=1.15*sqrt(energy/(1+.4*energy))*(1-.14/(1+radius*radius))
+        value+=(bottom[l]*tone-value)*ground
+      }
+      pixels[k+l]=255*display(value)
     }
-    pixels[k]=tone*.965;pixels[k+1]=tone*.985;pixels[k+2]=tone*1.025;pixels[k+3]=255
+    pixels[k+3]=255
+    return ground*reflection
+  }
+  // Analytic studio cards give a stable reflected horizon and strip highlights
+  // during camera motion without tracing recursive rays through the fractal.
+  function environment(x,y,z){
+    const horizon=.04+.65*max(0,y)+.3*max(0,-y)
+    const strip=max(0,1-abs(x+.68)*5)*max(0,1-abs(y-.18))*max(0,z)
+    const panel=max(0,1-abs(z-.35)*6)*max(0,1-abs(y-.36))*max(0,x)
+    return horizon+3.1*strip+2.8*panel+1.9*max(0,1-abs(y-.66)*4)+.48*max(0,1-abs(y+.38)*4)
+  }
+  function shade(hit,dir,pixels,k,mix){
+    let [x,y,z,e,q,steps]=hit
+    e*=1.6
+    let a=field(x+e,y,z)-field(x-e,y,z),b=field(x,y+e,z)-field(x,y-e,z),c=field(x,y,z+e)-field(x,y,z-e)
+    const len=sqrt(a*a+b*b+c*c)||1
+    a/=len;b/=len;c/=len
+    let ao=0
+    for(let m=1;m<=5;m++){
+      const r=e*pow(2.8,m)
+      ao+=max(0,1-field(x+a*r,y+b*r,z+c*r)/r)
+    }
+    const facing=min(1,max(0,-a*dir[0]-b*dir[1]-c*dir[2]))
+    const ambient=max(.12,1-ao*.17*occlusion)
+    const f=min(2,max(0,q*2.45+.24*sin(8*y+5*x+3*z)+.15)),idx=min(1,f|0)
+    if(studio){
+      illuminate(x,y,z,a,b,c,dir,e,false)
+    }else{
+      const lx=-.55*right[0]-.44*dir[0],ly=.72-.44*dir[1],lz=-.55*right[2]-.44*dir[2]
+      const n=sqrt(lx*lx+ly*ly+lz*lz),diff=max(0,lx*a+ly*b+lz*c)
+      const sun=diff>0?visibility(x+2*e*a,y+2*e*b,z+2*e*c,lx/n,ly/n,lz/n,4,e):0
+      if(id==='classic'){
+        const shade=(.34+light*diff*(.58+.42*sun)+.23*(1-facing))*max(.15,1-ao*.17)*max(.52,1-steps*.004)
+        const spec=light*pow(min(1,diff),14)*sun*25
+        for(let l=0;l<3;l++)pixels[k+l]=shade*(palette[idx][l]*(1-f+idx)+palette[idx+1][l]*(f-idx))+spec+4
+        pixels[k+3]=255
+        return
+      }
+      const hx=lx/n-dir[0],hy=ly/n-dir[1],hz=lz/n-dir[2]
+      const half=max(0,(a*hx+b*hy+c*hz)/sqrt(hx*hx+hy*hy+hz*hz))
+      diffuse.fill(light*diff*(.48+.72*sun))
+      glossy.fill(light*finish.shine*pow(half,finish.gloss)*sun)
+    }
+    const rx=dir[0]+2*facing*a,ry=dir[1]+2*facing*b,rz=dir[2]+2*facing*c
+    const env=finish.mirror?environment(rx,ry,rz):0
+    const grain=id==='gold'?1+(.11*sin(950*y+12*sin(17*x))+.05*sin(737*y+11*z))/(1+150*e):1
+    const edge=pow(1-facing,4)
+    const thin=id==='jade'?min(1,max(0,field(x-.12*a,y-.12*b,z-.12*c)/.12)):0
+    const frost=min(1,max(0,.38-1.45*(dir[1]-.32*b)))
+    for(let l=0;l<3;l++){
+      const base=(palette[idx][l]*(1-f+idx)+palette[idx+1][l]*(f-idx))/255
+      let pigment=finish.tint[l]*base*base
+      if(id==='pearl')pigment*=.77+.32*cos(10*facing+2.094395*l+1.7*ry)
+      const irradiance=(.24+.12*b)*ambient+diffuse[l]*(.45+.55*ambient)
+      let shine=glossy[l]+finish.mirror*env+finish.edge*edge
+      if(finish.metal)shine*=finish.tint[l]*(.16+.84*base)*grain
+      if(id==='obsidian'||id==='black')shine*=.55+.45*base
+      let linear=pigment*finish.diffuse*irradiance+shine*ambient
+      if(id==='jade')linear+=pigment*(.3+.55*thin+.25*(1-facing))*(.35+.65*ambient)
+      if(id==='glass'){
+        const through=studio?top[l]+(bottom[l]-top[l])*frost:.2+.14*frost
+        linear+=(.15+through*through)*(.2+.8*pigment)*(.5+.5*ambient)*(1-edge)
+      }
+      if(id==='neon')linear+=pigment*(1.35+3.8*(1-facing))*(.65+.35*ambient)
+      const tone=sqrt(linear/(1+(id==='porcelain' ? .92 : .66)*linear))
+      pixels[k+l]=pixels[k+l]*(1-mix)+255*display(tone)*mix
+    }
+    pixels[k+3]=255
   }
   function tile(start,end,depth){
-    let pixels=new Uint8ClampedArray(w*(end-start)*4),k=0
+    const pixels=new Uint8ClampedArray(w*(end-start)*4)
     for(let j=start;j<end;j++)for(let i=0;i<w;i++){
-      let u=(i+.5+offsetX-w/2)*scale/h,v=(.5-(j+.5+offsetY)/h-lift)*scale,dir=ray(u,v)
-      let hit=trace(dir)
-      if(studio){
-        const floorT=dir[1]<0?(-1.55-eye[1])/dir[1]:Infinity
-        if(!hit||hit[6]>=floorT){
-          backdrop(dir,floorT,pixels,k)
-          if(depth)depth[k>>2]=-min(floorT,12)/sqrt(1+u*u+v*v)
-          k+=4
-          continue
-        }
-      }
-      if(!hit){
-        let g=1/(1+9*(u*u+v*v)/(scale*scale))
-        pixels[k++]=4+9*g;pixels[k++]=7+17*g;pixels[k++]=12+21*g;pixels[k++]=thumb?0:255
+      const k=((j-start)*w+i)*4
+      const u=(i+.5+offsetX-w/2)*scale/h,v=(.5-(j+.5+offsetY)/h-lift)*scale,dir=ray(u,v)
+      const floorT=studio&&dir[1]<0?(floor-eye[1])/dir[1]:1e10
+      const hit=trace(dir,false,eye,min(8,floorT))
+      if(depth)depth[k>>2]=(hit?hit[6]:studio?-min(floorT,12):0)/sqrt(1+u*u+v*v)
+      if(hit){
+        shade(hit,dir,pixels,k,1)
         continue
       }
-      let [x,y,z,e,q,steps,t]=hit
-      // Forward depth, measured relative to the eye (even at microscopic scales).
-      if(depth)depth[k>>2]=t/sqrt(1+u*u+v*v)
-      e*=1.6
-      let a=field(x+e,y,z)-field(x-e,y,z),b=field(x,y+e,z)-field(x,y-e,z),c=field(x,y,z+e)-field(x,y,z-e)
-      let n=sqrt(a*a+b*b+c*c)||1
-      a/=n;b/=n;c/=n
-      let ao=0
-      for(let m=1;m<=5;m++){
-        let r=e*pow(2.8,m)
-        ao+=max(0,1-field(x+a*r,y+b*r,z+c*r)/r)
-      }
-      let facing=max(0,-a*dir[0]-b*dir[1]-c*dir[2])
-      let diff=max(0,b*.72+.44*facing-.55*(a*right[0]+b*right[1]+c*right[2]))
-
-      let f=min(1.999,max(0,q*2.45+.24*sin(8*y+5*x+3*z)+.15)),idx=f|0
+      if(s.sample||thumb)continue
+      const glow=id==='neon' ? .55*exp(-clearance*16):0
       if(studio){
-        const key=lamp(x,y,z,a,b,c,dir,e,-2.3,3.6,2.85,keyLight,false)
-        const fill=lamp(x,y,z,a,b,c,dir,e,3.65,3.5,-.35,fillLight,false)
-        const ambient=max(.12,1-ao*.17)
-        const irradiance=(.24+.12*b)*ambient+(key[0]+fill[0])*(.45+.55*ambient)
-        const spec=(key[1]+fill[1]+.14*pow(1-min(1,facing),4))*ambient
-        for(let l=0;l<3;l++){
-          const base=(palette[idx][l]*(1-f+idx)+palette[idx+1][l]*(f-idx))/255
-          const linear=base*base*irradiance*(s.porcelain?1.38:1)+spec
-          pixels[k++]=255*sqrt(linear/(1+(s.porcelain ? .92 : .66)*linear))
+        const reflectivity=backdrop(dir,floorT,pixels,k)
+        if(reflectivity>0){
+          const origin=[eye[0]+floorT*dir[0],floor,eye[2]+floorT*dir[2]]
+          dir[1]*=-1
+          const reflected=trace(dir,false,origin)
+          if(reflected)shade(reflected,dir,pixels,k,reflectivity)
         }
       }else{
-        const lx=-.55*right[0]-.44*dir[0],ly=.72-.44*dir[1],lz=-.55*right[2]-.44*dir[2]
-        const len=sqrt(lx*lx+ly*ly+lz*lz)
-        const sun=diff>0?visibility(x+2*e*a,y+2*e*b,z+2*e*c,lx/len,ly/len,lz/len,4,e):0
-        const shade=(.34+light*diff*(.58+.42*sun)+.23*(1-facing))*max(.15,1-ao*.17)*max(.52,1-steps*.004)
-        const spec=light*pow(min(1,diff),s.porcelain?48:14)*sun*(s.porcelain?72:25)
-        for(let l=0;l<3;l++)pixels[k++]=shade*(palette[idx][l]*(1-f+idx)+palette[idx+1][l]*(f-idx))+spec+4
+        const g=1/(1+9*(u*u+v*v)/(scale*scale))
+        pixels[k]=4+9*g;pixels[k+1]=7+17*g;pixels[k+2]=12+21*g;pixels[k+3]=255
       }
-      pixels[k++]=255
+      if(glow)for(let l=0;l<3;l++)pixels[k+l]+=palette[1][l]*glow
     }
     return pixels
   }

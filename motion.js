@@ -136,7 +136,22 @@ function createMotionBuffer(canvas,context){
     fillGaps(rgba,s.distance<.5?4:levels)
     if(s.studio){
       fillGaps(backdrop,4)
-      for(let i=0;i<rgba.length;i++)if(!rgba[i])rgba[i]=backdrop[i]||0xffa49d99
+      // Newly exposed edges may have no projected samples yet. Continue the
+      // selected backdrop there until the next frame resolves the floor.
+      const gain=2**(s.exposure/2)
+      for(let i=0;i<rgba.length;i++){
+        if(rgba[i])continue
+        if(backdrop[i]){rgba[i]=backdrop[i];continue}
+        const u=(i%width+.5-width/2)*s.scale/height
+        const v=(.5-((i/width|0)+.5)/height-s.lift)*s.scale
+        const y=(s.forward[1]+s.up[1]*v)/Math.sqrt(1+u*u+v*v)
+        const fraction=Math.min(1,Math.max(0,.38-1.45*y))
+        for(let c=0;c<3;c++){
+          const color=s.backgroundTop[c]*(1-fraction)+s.backgroundBottom[c]*fraction
+          image.data[i*4+c]=255*((color*gain-.5)*s.contrast+.5)
+        }
+        image.data[i*4+3]=255
+      }
     }else{
       for(let i=0;i<rgba.length;i++)if(!rgba[i])rgba[i]=sky[i]
     }
