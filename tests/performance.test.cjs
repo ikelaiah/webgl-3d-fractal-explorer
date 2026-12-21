@@ -124,3 +124,44 @@ test('WebGPU retains completed shape pipelines and evicts older GPU devices',asy
   assert.deepEqual(built,[0,1,2,3])
   assert.deepEqual(destroyed,[1])
 })
+
+test('Studio streams strips at band-relative offsets and reads geometry only for pass zero',async()=>{
+  const hardware=vm.runInNewContext(acceleration+'\nhardwareScheduler()',{
+    policy:{windows:true},performance:{now:()=>0}
+  })
+  const width=1024,height=10,from=7
+  const mask=new Uint8Array(width*height).fill(1)
+  mask[mask.length-1]=0
+  for(const options of [{preview:true},{intermediate:true},{pass:0},{pass:1}]){
+    const geometry=options.pass===0
+    const seen=[]
+    const backend={sample:async(s,y,rows,active)=>{
+      assert.equal(!s.skipGuide,geometry)
+      assert.equal(!!active,y+rows===from+height)
+      const pixels=new Float32Array(rows*width*4).fill(y)
+      return [pixels,geometry?pixels:null]
+    }}
+    const result=await hardware.submit({backend},{...options,w:width,load:1},from,from+height,mask,
+      ()=>true,()=>{},(pixels,pos,guide)=>{
+        assert.equal(!!guide,geometry)
+        assert.equal(pos,seen.length*width*4)
+        assert.equal(pixels[0],from+seen.length)
+        seen.push(...Array(pixels.length/(width*4)))
+      })
+    assert.equal(seen.length,height)
+    assert.equal(result.pixels,null)
+    assert.equal(result.guides,null)
+  }
+})
+
+test('Studio reuse excludes display controls but invalidates changes to traced light and camera',()=>{
+  const key=vm.runInNewContext(source('output')+'\nstudioFrameKey')
+  const scene={eye:[0,0,3.85],key:'before',exposure:0,filmic:true,kind:0}
+  const frame={...scene,w:1200,h:800,cpu:true,preview:false,fullDetail:true,offsetX:0,offsetY:0}
+  assert.equal(key(frame),key({...scene,key:'after',contrast:1.25,temperature:4500,
+    exposure:1,bloom:.2,vignette:.5,denoise:.7,preserve:.3}))
+  for(const change of [{eye:[0,1,3.85]},{filmic:false},{kind:1},{keyLight:17},{material:'gold'},
+      {engineMode:'CPU'},{samples:8},{bounces:2},{hdrId:'gallery'},{properties:[.25,.8]}]){
+    assert.notEqual(key(frame),key({...scene,...change}))
+  }
+})

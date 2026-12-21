@@ -103,13 +103,15 @@ async function createCompute(adapter,source){
       pass.setBindGroup(0,group)
       pass.dispatchWorkgroups(Math.ceil(s.w/8),Math.ceil(rows/8))
       pass.end()
-      buffers.forEach((b,i)=>encoder.copyBufferToBuffer(b,0,staging,i*bytes,bytes))
+      const size=s.skipGuide?bytes:2*bytes
+      encoder.copyBufferToBuffer(buffers[0],0,staging,0,bytes)
+      if(!s.skipGuide)encoder.copyBufferToBuffer(buffers[1],0,staging,bytes,bytes)
       device.queue.submit([encoder.finish()])
-      await staging.mapAsync(GPUMapMode.READ)
+      await staging.mapAsync(GPUMapMode.READ,0,size)
       try{
         if(lost)throw Error('WebGPU readback failed')
-        const data=staging.getMappedRange(0,2*bytes)
-        return [new Float32Array(data.slice(0,bytes)),new Float32Array(data.slice(bytes))]
+        const data=staging.getMappedRange(0,size)
+        return [new Float32Array(data.slice(0,bytes)),s.skipGuide?null:new Float32Array(data.slice(bytes))]
       }finally{staging.unmap()}
     }
     const info=adapter.info
@@ -175,9 +177,15 @@ function hardwareScheduler(){
     if(!brokenGL&&gpu?.sample&&(mode==='WebGL 2'||!gpu.software))return {name:'WebGL 2',sample:gpu.sample,device:gpu.device}
     return null
   }
-  async function run(state,s,from,to,mask,alive,update){
+  async function run(state,s,from,to,mask,alive,update,tile){
     const backend=state.backend
-    const pixels=new Float32Array((to-from)*s.w*4),guides=new Float32Array(pixels.length)
+    // Geometry is only consumed by the first accumulation pass. Skip the
+    // second float readback during navigation and on subsequent samples.
+    const skipGuide=!!(s.preview||s.intermediate||s.pass)
+    const frame=skipGuide?{...s,skipGuide}:s
+    // Accumulate final strips directly. Only previews need a staging image.
+    const pixels=tile?null:new Float32Array((to-from)*s.w*4)
+    const guides=tile||skipGuide?null:new Float32Array(pixels.length)
     const pace=backend.pace||backend
     let budget=pace.budget||(policy.windows?1024:backend.name==='WebGPU'?32768:8192)
     for(let y=from;y<to;){
@@ -185,11 +193,13 @@ function hardwareScheduler(){
       if(state.paused){await new Promise(r=>setTimeout(r,60));continue}
       const rows=stripRows(s.w,budget,to-y,s.load)
       const offset=(y-from)*s.w,next=offset+s.w*rows
-      if(!mask||mask.subarray(offset,next).includes(1)){
+      const region=mask?.subarray(offset,next)
+      if(!region||region.includes(1)){
         const t=performance.now()
-        const [rgb,g]=await backend.sample(s,y,rows,mask?.subarray(offset,next))
-        pixels.set(rgb,offset*4);guides.set(g,offset*4)
+        const [rgb,g]=await backend.sample(frame,y,rows,region?.includes(0)?region:null)
         if(!alive())return
+        if(tile)tile(rgb,offset*4,g)
+        else{pixels.set(rgb,offset*4);guides?.set(g,offset*4)}
         // The shortened last strip is not a throughput sample.
         if(y+rows<to||rows*s.w>=budget*s.load*.75){
           budget=stripBudget(budget,rows*s.w/s.load,performance.now()-t,policy.windows?32768:131072)

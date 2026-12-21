@@ -738,7 +738,8 @@ function createGPU(canvas,source,normalOnly=false) {
         gl.bindTexture(gl.TEXTURE_2D,maskTexture)
         if(mask)gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,s.w,rows,0,gl.RED,gl.UNSIGNED_BYTE,mask)
         draw({...s,strip:from,linear:true,masked:!!mask},true)
-        const buffers=attachments.map(a=>{
+        const buffers=attachments.map((a,i)=>{
+          if(i===1&&s.skipGuide)return null
           const buffer=new Float32Array(s.w*rows*4)
           gl.readBuffer(a)
           gl.readPixels(0,0,s.w,rows,gl.RGBA,gl.FLOAT,buffer)

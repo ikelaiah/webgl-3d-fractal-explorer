@@ -121,3 +121,26 @@ test('Studio viewport yields for input, preserves pixels and drops interrupted f
   assert.equal(cancelled,undefined)
   assert.equal(checks,3)
 })
+
+test('Studio display gamma agrees with direct rounding across bins, contrast changes and HDR',()=>{
+  const w=16385
+  const linear=Float32Array.from({length:w*4},(_,i)=>i%4===3?1:i/65536)
+  for(const contrast of [1,.65,1.6,1]){
+    const bytes=render.develop({w,h:1,contrast,filmic:false},linear)
+    for(let i=0;i<bytes.length;i++){
+      const value=(linear[i]**(1/2.2)-.5)*contrast+.5
+      assert.equal(bytes[i],i%4===3?255:Math.round(255*Math.max(0,Math.min(1,value))))
+    }
+  }
+})
+
+test('Studio first pass stores out-of-order linear tiles and guides at the same offsets',()=>{
+  const acc=accumulation({...base,samples:8,adaptive:true},4)
+  const pixels=Float32Array.from({length:16},(_,i)=>i/16)
+  const guide=Float32Array.from({length:16},(_,i)=>i-6)
+  for(const offset of [8,0])acc.add(pixels.subarray(offset,offset+8),offset,0,guide.subarray(offset,offset+8))
+  assert.deepEqual(acc.guide,guide)
+  assert.deepEqual(acc.resolve(1),pixels)
+  acc.add(pixels,0,1)
+  assert.deepEqual(acc.resolve(2),pixels.map(x=>2*x))
+})

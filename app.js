@@ -464,7 +464,9 @@ if(policy.allows('Auto')){
 }
 updateEngine()
 function renderTile({id,s,start,end,mask,guide}){
-  const depth=new Float32Array(s.w*(end-start))
+  // Linear Studio tiles carry depth in the first pass geometry buffer.
+  const n=s.w*(end-start)
+  const depth=s.linear?null:new Float32Array(n)
   if(s.antialias){
     // A rotated two-point grid softens narrow highlights and stair-stepped
     // edges. Keep the first sample's depth for subsequent camera motion.
@@ -474,7 +476,7 @@ function renderTile({id,s,start,end,mask,guide}){
     return {id,start,pixels,depth}
   }
   const render=renderer(s)
-  const guides=guide?new Float32Array(depth.length*4):null
+  const guides=guide?new Float32Array(n*4):null
   const pixels=s.linear?render.linearTile(start,end,depth,guides,mask):render.tile(start,end,depth)
   return {id,start,pixels,depth,guides}
 }
@@ -491,7 +493,7 @@ onmessage=({data})=>{
  if(s.photonKey)s.photons=lightMap
  const result=renderTile(data)
  const {pixels,depth,guides}=result
- postMessage(result,[pixels.buffer,depth.buffer,...(guides?[guides.buffer]:[])])
+ postMessage(result,[pixels.buffer,...(depth?[depth.buffer]:[]),...(guides?[guides.buffer]:[])])
 }`],{type:'text/javascript'})
 }
 const pool=[]
@@ -511,7 +513,7 @@ function offerRefinement(s){
   // A brief idle period avoids tracing a full frame between slider edits.
   refineTimer=setTimeout(()=>{
     if(current===s&&!frame&&!job&&!output.active&&!moving()&&!document.hidden&&!$('dialog[open]'))refine.click()
-  },750)
+  },s.studio?120:750)
 }
 refine.onclick=()=>{
   clearTimeout(refineTimer)
@@ -609,7 +611,7 @@ function receive({data:{id,start,pixels,depth,guides}}){
     if(job.tile)job.tile(pixels,pos*4,guides)
     else job.pixels.set(pixels,pos*4)
     job.depths?.set(depth,pos)
-    job.done+=depth.length
+    job.done+=pixels.length/4
     job.update?.(job.done/job.total)
     if(job.done===job.total){
       const ready=job
@@ -640,7 +642,7 @@ function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,fin
   const center=(from+to)/2
   tiles.sort((a,b)=>Math.abs(b-center)-Math.abs(a-center))
   job={s,exporting,id:++serial,started:performance.now(),tiles,rows,from,to,done:0,update,tile,total,finish:complete,mask,guide,photons,limit,
-    pixels:tile?null:new Uint8ClampedArray(n*4),depths:exporting?null:new Float32Array(n)}
+    pixels:tile?null:new Uint8ClampedArray(n*4),depths:exporting||tile?null:new Float32Array(n)}
   if(!total){
     const empty=job;job=null;complete(empty)
   }else pool.forEach(dispatch)
@@ -686,13 +688,19 @@ function schedule(){
 function moving(){
   return autoZoom||spin.checked||targetYaw!==yaw||targetPitch!==pitch||targetZoom!==zoom
 }
+function adaptiveStudio(s){
+  return s.studio&&!$('#quality').selectedIndex&&!lab.region&&(s.engineMode==='Auto'||s.engineMode==='CPU')
+}
 function rest(){
   clearTimeout(timer)
   lastTick=0
   timer=setTimeout(()=>{
     const target=current.refW*current.refH
     const previewPixels=policy.windows?(studio?studioPixels:normalPixels):gpuPixels
-    const intermediate=current.cpu?target>260000&&(!policy.windows||interactiveBudget(previewRate,studio)>260000):
+    // A reduced Studio frame already fills the gap before full detail.
+    // Do not insert a second intermediate render on that path.
+    const reduced=policy.windows&&adaptiveStudio(current)&&!current.battery&&!localOnly
+    const intermediate=current.cpu?target>260000&&!reduced&&(!policy.windows||interactiveBudget(previewRate,studio)>260000):
       target>1.5*refinementBudget(previewPixels)&&previewPixels<260000
     draw(false,intermediate)
   },125)
@@ -753,20 +761,26 @@ function tick(now){
     const next=Math.abs(delta)<.0005?targetZoom:zoom*Math.exp(Math.sign(delta)*Math.min(Math.abs(delta)*blend,dt*.005))
     advanceZoom(next)
   }
-  draw(true)
+  if(draw(true))return
   if(moving())schedule()
   else if(!job)rest()
 }
 function draw(preview,intermediate=false,fullDetail=false){
   const s=scene(),w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
+  if(preview&&output.reuse(s,w,h))return true
   const previewGL=!policy.windows&&(s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)))
   const windowsGPU=policy.windows&&!policy.forcedCPU&&!studio&&!manual&&zoom<800
   const studioGPU=policy.windows&&studio&&(preview||intermediate)&&lab.hardware.supports(s)
   const useGPU=windowsGPU||studioGPU||gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:((preview||intermediate)&&previewGL&&!s.hdrId&&!s.imperfection&&!s.anisotropy&&!s.film&&s.reflectPower===1&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
   const full=Math.min(devicePixelRatio,Math.sqrt((useGPU&&!policy.windows?3500000:1600000)/(w*h)))
-  const adaptive=policy.windows&&!useGPU&&!fullDetail&&(!studio||
-    (!s.level&&!lab.region&&(s.engineMode==='Auto'||s.engineMode==='CPU')))
-  const settled=adaptive?interactiveBudget(previewRate,studio):Infinity
+  const adaptive=policy.windows&&!useGPU&&!fullDetail&&(!studio||adaptiveStudio(s))
+  let settled=adaptive?interactiveBudget(previewRate,studio):Infinity
+  if(adaptive&&studio&&!s.battery&&!localOnly){
+    // Spend roughly a quarter second on the stationary preview. Small
+    // viewports can go straight to full detail.
+    settled=Math.max(24000,Math.min(150000,Math.round(previewRate*250)))
+    if(w*h*full*full<=settled*1.5)settled=Infinity
+  }
   const previewPixels=windowsGPU?normalPixels:studioGPU?studioPixels:useGPU?gpuPixels:cpuPixels
   const budget=preview?previewPixels*(s.load||1):intermediate?(useGPU?refinementBudget(previewPixels):150000):settled
   const pixels=preview?2**(Math.round(Math.log2(budget)*2)/2):budget

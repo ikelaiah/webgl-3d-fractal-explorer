@@ -9,6 +9,13 @@ function accumulation(s,n){
   const counts=adaptive?new Uint16Array(n):null
   let remaining=n
   function add(pixels,start,pass,geometry){
+    // The first Studio sample is already linear RGBA. Tiles never overlap.
+    if(s.studio&&!pass){
+      sum.set(pixels,start)
+      if(geometry)guide.set(geometry,start)
+      if(counts)counts.fill(1,start/4,(start+pixels.length)/4)
+      return
+    }
     for(let j=0;j<pixels.length;j+=4){
       const i=start+j,k=i>>2
       if(active&&!active[k])continue

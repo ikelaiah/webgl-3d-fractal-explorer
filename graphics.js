@@ -35,7 +35,7 @@ function graphicsThread(){
           // Exercise the actual shader, float targets and readback in one
           // workgroup before accepting any full-width Studio requests.
           const probe={...s,w:8,h:8,refH:8,frameWidth:8,frameHeight:8,left:0,top:0,
-            samples:1,bounces:0,transparent:false}
+            samples:1,bounces:0,transparent:false,skipGuide:false}
           const [rgb,guide]=await device.sample(probe,0,8)
           if(!rgb.every(Number.isFinite)||!guide.every(Number.isFinite)||rgb[3]!==1)
             throw Error('Studio test render failed')
@@ -47,7 +47,7 @@ function graphicsThread(){
         postMessage({pixels,software:device.software},[pixels.buffer])
       }else{
         const [pixels,guide]=await device.sample(s,from,rows,mask)
-        postMessage({pixels,guide},[pixels.buffer,guide.buffer])
+        postMessage({pixels,guide},guide?[pixels.buffer,guide.buffer]:[pixels.buffer])
       }
     }catch(e){postMessage({error:e.message||'GPU failed'})}
   }

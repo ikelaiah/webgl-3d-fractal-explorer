@@ -48,6 +48,18 @@ function* developSteps(s,buffer,count,bits){
   const {w,h,exposure=0,contrast=1,temperature=6500,vignette=0,bloom=0}=s
   const limit=bits===16?65535:255
   const out=bits===16?new Uint16Array(buffer.length):new Uint8ClampedArray(buffer.length)
+  // Gamma is monotone. Reuse the exact output byte only where both ends
+  // of a bin round identically. Boundaries, HDR and 16-bit retain pow().
+  const encode=y=>Math.round(limit*Math.max(0,Math.min(1,(Math.pow(y,1/2.2)-.5)*contrast+.5)))
+  let table
+  if(bits===8){
+    if(developSteps.gamma?.contrast!==contrast){
+      const values=new Uint8Array(4097)
+      for(let i=0;i<=4096;i++)values[i]=encode(i/4096)
+      developSteps.gamma={contrast,values}
+    }
+    table=developSteps.gamma.values
+  }
   const white=(temperature-6500)/4000
   const power=2**exposure
   const gains=[power*2**(.57*white),power*2**(-.1*Math.abs(white)),power*2**(-.64*white)]
@@ -93,7 +105,8 @@ function* developSteps(s,buffer,count,bits){
       const x=Math.max(0,value*gains[c]*falloff)
       // Narkowicz fit of the ACES filmic curve, followed by display gamma.
       const y=s.filmic===false?x:x*(2.51*x+.03)/(x*(2.43*x+.59)+.14)
-      out[j+c]=Math.round(limit*Math.max(0,Math.min(1,(Math.pow(y,1/2.2)-.5)*contrast+.5)))
+      const bin=(y*4096)|0
+      out[j+c]=table&&y<1&&table[bin]===table[bin+1]?table[bin]:encode(y)
     }
     out[j+3]=Math.round(limit*alpha/count)
   }
@@ -166,7 +179,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     const pdf=max(0,dot(n,l))/PI
     if(!pdf)return [0,0,0]
     const start=add(p,n,2*e)
-    const vis=visibility(...start,...l,8,e,true)
+    const vis=visibility(start[0],start[1],start[2],l[0],l[1],l[2],8,e,true)
     const i=k*3,lum=.213*data[i]+.715*data[i+1]+.072*data[i+2]+1e-6
     const envPDF=lum*width*height/(2*PI*PI*env.total)
     const factor=2*pdf*env.gain*envPower*vis/(pdf+envPDF)
@@ -282,7 +295,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       const delta=add(pos,p,-1),r2=max(.04,dot(delta,delta)),range=sqrt(r2),l=norm(delta)
       const nl=dot(n,l),lambert=max(0,(nl+.42*sss)/(1+.42*sss))
       if(!lambert&&!sss)continue
-      const visible=lambert>0&&plinth(start,l,range)===range?visibility(...start,...l,range,e,progressive&&s.softness===0):0
+      const visible=lambert>0&&plinth(start,l,range)===range?visibility(start[0],start[1],start[2],l[0],l[1],l[2],range,e,progressive&&s.softness===0):0
       if(s.layer==='Shadow'&&!secondary)shadowLayer=max(shadowLayer,(1-visible)*lambert)
       const flux=src[3]/r2
       const wrap=sss*exp(-thickness*4)*(.16+.84*max(0,-nl))*.48
@@ -391,6 +404,23 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     'White stone':[.69,.66,.61],'Black lacquer':[.017,.018,.023],
     'Concrete':[.25,.245,.23],'Brass':[.57,.33,.1],'Mirror':[.085,.097,.11]
   }
+  // A flat, opaque floor has a constant +Y normal and only the Lambert
+  // term. Avoid building several temporary vectors per light per pixel.
+  function floorLight(x,y,z,base){
+    const out=[0,0,0],e=.0006
+    for(const {src,color} of emitters){
+      const dy=src[1]-y
+      if(!src[3]||dy<=0)continue
+      const dx=src[0]-x,dz=src[2]-z
+      const squared=dx*dx+dy*dy+dz*dz,r2=max(.04,squared)
+      const inv=1/max(1e-12,sqrt(squared)),nl=dy*inv
+      const vis=visibility(x,y+2*e,z,dx*inv,nl,dz*inv,sqrt(r2),e)
+      const diffuse=nl*vis/PI,flux=src[3]/r2
+      for(let c=0;c<3;c++)out[c]+=color[c]*flux*(base[c]*diffuse)
+    }
+    return out
+  }
+  const simpleFloor=!progressive&&!pedestal&&transmission<=.1&&s.layer!=='Shadow'
   function groundColor(p,d,isCap,depth){
     const x=p[0],z=p[2],rho=sqrt(x*x+z*z)
     const side=isCap&&abs(p[1]-cap)>.00001
@@ -400,7 +430,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     const base=grounds[type]||skyB
     const factor=type==='White stone'?1+.6*pattern('marble',x,p[1],z,.001):
       type==='Concrete'?1+.65*pattern('concrete',x,p[1],z,.001):1
-    const lit=direct(p,n,d,.0006,base,[0,0,0],.8,1,0,0,0,true,depth)
+    const lit=simpleFloor?floorLight(x,p[1],z,base):direct(p,n,d,.0006,base,[0,0,0],.8,1,0,0,0,true,depth)
     const shadow=1-.38*exp(-rho*rho*.94/max(.1,-p[1]-1.22))
     const contact=pedestal&&!isCap?1-.54*exp(-max(0,rho-radius)*13):1
     const bg=sky(d),fade=isCap?1:clamp((8-rho)/5)
@@ -456,7 +486,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     let ao=0
     for(let i=1;i<=5;i++){
       const step=e*2.8**i
-      ao+=clamp(1-field(...add(p,n,step))/step)
+      ao+=clamp(1-field(x+step*n[0],y+step*n[1],z+step*n[2])/step)
     }
     const ambient=max(.08,1-ao*.19*occlusion)
     const f=clamp((q*2.45+.24*sin(8*y+5*x+3*z)+.15)*.5)*2,k=min(1,f|0)
@@ -477,7 +507,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     }
     let thickness=0
     if(scatter)for(const step of [.025,.08,.19]){
-      thickness+=max(0,min(step,-field(...add(p,n,-step))))
+      thickness+=max(0,min(step,-field(x-step*n[0],y-step*n[1],z-step*n[2])))
     }
     const baseWeight=(1-metal)*(1-transmission)
     const result=direct(p,n,d,e,albedo,f0,r,baseWeight,coat,scatter,thickness,false,depth)
@@ -581,7 +611,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
           for(let m=0;m<steps&&source[3];m++){
             const point=add(o,d,abs(primaryDepth)*(m+(progressive?random():.5))/steps)
             const delta=add(source,point,-1),r2=max(.3,dot(delta,delta)),l=norm(delta)
-            const vis=visibility(...point,...l,sqrt(r2),.002)
+            const vis=visibility(point[0],point[1],point[2],l[0],l[1],l[2],sqrt(r2),.002)
             const phase=.35+2.2*max(0,dot(d,l))**5
             const gain=vis*phase*source[3]/(r2*steps*10)
             for(let c=0;c<3;c++)mist[c]+=colors[2][c]*gain

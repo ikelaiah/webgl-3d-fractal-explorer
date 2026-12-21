@@ -1,3 +1,11 @@
+// Keep all scene inputs in the cache key except display-only controls and
+// scheduler metadata. Filmic also changes the backdrop, so it stays in.
+function studioFrameKey(s){
+  const {exposure,temperature,contrast,vignette,bloom,denoise,preserve,
+    key,photonKey,w,h,refW,refH,preview,intermediate,fullDetail,reduced,cpu,offsetX,offsetY,...inputs}=s
+  return JSON.stringify(inputs)
+}
+
 // One pass scheduler handles the live viewport, stills, passes, batches and
 // turntables. A new camera request invalidates all pending work by identity.
 function createOutput(){
@@ -11,7 +19,7 @@ function createOutput(){
     box.onchange=describe
     return box
   })
-  let active=null,latest=null,cache
+  let active=null,latest=null,cache,frameCache
   const filename=()=>(studio?'Forma-Studio-':'Forma-')+shapes[kind].name+'-'+shapes[kind].variants[variant]+'-'+themes[theme][0]+'-'+materials[material].name
   const seconds=state=>((state.paused||performance.now())-state.start)/1000
   const live=state=>active===state
@@ -136,6 +144,48 @@ function createOutput(){
   function finished(state){
     finishPass(state).catch(error=>fail(state,error))
   }
+  // Retain one completed, uncropped viewport. Re-develop from linear
+  // samples so repeated edits never compound tone mapping or denoising.
+  function reuse(s,w,h){
+    if(!frameCache)return false
+    const {key,sum,guide,pass,depths}=frameCache
+    const ratio=Math.min(devicePixelRatio,Math.sqrt(1600000/(w*h)))
+    if(!s.studio||moving()||lab.region||latest.w!==Math.max(1,Math.round(w*ratio))||
+        latest.h!==Math.max(1,Math.round(h*ratio))||key!==studioFrameKey(s)){
+      frameCache=null
+      return false
+    }
+    if(!['exposure','temperature','contrast','vignette','bloom','denoise','preserve'].some(k=>s[k]!==latest[k]))return false
+    current={...latest,...s,fullDetail:false}
+    const state=active={s:current,pass}
+    engine.classList.add('busy')
+    display(state,sum,guide,true,depths).then(()=>{
+      if(live(state))complete(state,false)
+    }).catch(error=>fail(state,error))
+    return true
+  }
+  async function display(state,sum,guide,done,depths){
+    const {s,pass}=state
+    const filtered=denoise(s,sum,guide,pass)
+    const pixels=await developViewport(s,filtered,pass,()=>live(state))
+    if(!live(state))return
+    const raw=done&&filtered!==sum?await developViewport(s,sum,pass,()=>live(state)):null
+    if(!live(state))return
+    if(!depths){
+      depths=new Float32Array(s.w*s.h)
+      for(let i=0;i<depths.length;i++)depths[i]=guide[i*4+3]
+    }
+    publish({pixels,s,depths})
+    state.displayed=performance.now()
+    if(done)library.remember(s,s.region?$('#regionView'):view,raw)
+    return depths
+  }
+  function complete(state,timed){
+    clearTimeout(state.deadline)
+    active=null;status.hidden=true;engine.classList.remove('busy')
+    offerRefinement(state.s)
+    latest=timed?null:state.s
+  }
   async function finishPass(state){
     if(!live(state))return
     const {s,acc}=state
@@ -145,22 +195,16 @@ function createOutput(){
     const done=timed||!acc.remaining||state.pass>=s.samples
     if(!state.exporting&&(done||state.pass===1||performance.now()-state.displayed>240)){
       const sum=acc.resolve(state.pass)
-      const filtered=denoise(s,sum,acc.guide,state.pass)
-      const pixels=await developViewport(s,filtered,state.pass,()=>live(state))
+      const depths=await display(state,sum,acc.guide,done)
       if(!live(state))return
-      const raw=done&&filtered!==sum?await developViewport(s,sum,state.pass,()=>live(state)):null
-      if(!live(state))return
-      const depths=new Float32Array(s.w*s.h)
-      for(let i=0;i<depths.length;i++)depths[i]=acc.guide[i*4+3]
-      publish({pixels,s,depths})
-      state.displayed=performance.now()
       if(done){
         state.pass--;progress(state,1,true);state.pass++
-        clearTimeout(state.deadline)
-        active=null;status.hidden=true;engine.classList.remove('busy')
-        offerRefinement(s)
-        latest=timed?null:s
-        library.remember(s,s.region?$('#regionView'):view,raw)
+        if(!timed&&!s.reduced&&!s.region){
+          // Single-sample images never use the denoiser. Keep just depth
+          // for camera motion and release the full normal buffer.
+          frameCache={key:studioFrameKey(s),sum,depths,guide:state.pass>1?acc.guide:null,pass:state.pass}
+        }
+        complete(state,timed)
         return
       }
     }
@@ -175,10 +219,10 @@ function createOutput(){
     const offsetY=!s.studio&&s.samples>1?(pass+1)*.569840291%1-.5:0
     const frame={...s,pass,offsetX,offsetY,linear:s.studio}
     const update=f=>progress(state,f)
+    const tile=(pixels,pos,guides)=>acc.add(pixels,pos,pass,guides)
     if(state.backend){
-      lab.hardware.submit(state,frame,from,to,acc.active,()=>live(state),update).then(result=>{
+      lab.hardware.submit(state,frame,from,to,acc.active,()=>live(state),update,tile).then(result=>{
         if(!live(state)||!result)return
-        acc.add(result.pixels,0,pass,result.guides)
         finished(state)
       }).catch(error=>{
         if(!live(state))return
@@ -192,8 +236,7 @@ function createOutput(){
       })
     }else{
       cpu(frame,{from,to,exporting,update,mask:acc.active,guide:!pass&&s.studio,photons:state.photons,
-        tile:(pixels,pos,guides)=>acc.add(pixels,pos,pass,guides),
-        finish:()=>finished(state)})
+        tile,finish:()=>finished(state)})
     }
   }
   function startBand(state){
@@ -240,6 +283,7 @@ function createOutput(){
     })
   }
   function begin(s,exporting=false){
+    frameCache=null
     const mode=exporting?format.value:'View'
     const list=sequence(s,mode)
     if(!list.length){$('#exportInfo').textContent='Select at least one material.';return}
@@ -314,5 +358,5 @@ function createOutput(){
     if(!checks.some(c=>c.checked))checks.find(c=>c.value===material).checked=true
     count.sync();describe();panel.showModal()
   }
-  return {open,begin,cancel,get exporting(){return !!active?.exporting},get active(){return !!active}}
+  return {open,begin,cancel,reuse,get exporting(){return !!active?.exporting},get active(){return !!active}}
 }
