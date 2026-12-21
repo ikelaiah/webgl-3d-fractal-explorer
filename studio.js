@@ -24,7 +24,27 @@ const studios={
 
 // Accumulate radiance before the display transform. Blur only the bright pass,
 // keeping alpha separate so transparent exports have clean antialiased edges.
+// Workers and exports can run straight through. On the UI thread, yield
+// between chunks of the same calculation so controls can interrupt a pass.
 function develop(s,buffer,count=1,bits=8){
+  const steps=developSteps(s,buffer,count,bits)
+  let part
+  do{part=steps.next()}while(!part.done)
+  return part.value
+}
+async function developViewport(s,buffer,count,live){
+  const steps=developSteps(s,buffer,count,8)
+  let start=performance.now()
+  while(live()){
+    const part=steps.next()
+    if(part.done)return part.value
+    if(performance.now()-start<10)continue
+    if(globalThis.scheduler?.yield)await globalThis.scheduler.yield()
+    else await new Promise(resolve=>setTimeout(resolve,0))
+    start=performance.now()
+  }
+}
+function* developSteps(s,buffer,count,bits){
   const {w,h,exposure=0,contrast=1,temperature=6500,vignette=0,bloom=0}=s
   const limit=bits===16?65535:255
   const out=bits===16?new Uint16Array(buffer.length):new Uint8ClampedArray(buffer.length)
@@ -37,14 +57,17 @@ function develop(s,buffer,count=1,bits=8){
     const n=buffer.length/4
     blur=new Float32Array(n*3)
     for(let i=0;i<n;i++){
+      if(i&&i%32768===0)yield
       const j=4*i
       const peak=Math.max(buffer[j],buffer[j+1],buffer[j+2])*power/count
       const weight=Math.max(0,1-.68/Math.max(.001,peak))/count
       for(let c=0;c<3;c++)blur[3*i+c]=buffer[j+c]*weight
     }
     const scratch=new Float32Array(blur.length)
-    function box(src,dst,width,height,dx,dy,r){
+    function* box(src,dst,width,height,dx,dy,r){
+      const rows=Math.max(1,Math.floor(32768/width))
       for(let y=0;y<height;y++)for(let c=0;c<3;c++){
+        if(!c&&y%rows===0)yield
         const first=y*dy+c
         let sum=src[first]*(r+1)
         for(let k=1;k<=r;k++)sum+=src[first+Math.min(width-1,k)*dx]
@@ -55,11 +78,12 @@ function develop(s,buffer,count=1,bits=8){
       }
     }
     for(const r of [radius,Math.ceil(radius/2)]){
-      box(blur,scratch,w,n/w,3,3*w,r)
-      box(scratch,blur,n/w,w,3*w,3,r)
+      yield* box(blur,scratch,w,n/w,3,3*w,r)
+      yield* box(scratch,blur,n/w,w,3*w,3,r)
     }
   }
   for(let j=0;j<buffer.length;j+=4){
+    if(j%131072===0)yield
     const alpha=buffer[j+3]
     if(!alpha)continue
     const i=j/4,u=((s.left||0)+i%w+.5)/(s.frameWidth||w)-.5,v=((s.top||0)+(s.bandStart||0)+Math.floor(i/w)+.5)/(s.frameHeight||h)-.5
@@ -582,4 +606,4 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
   return {linearTile,photons,pick,tile:(start,end,depth)=>develop({...s,bandStart:start},linearTile(start,end,depth))}
 }
 
-if(typeof module!=='undefined')module.exports={studios,studioRenderer,develop}
+if(typeof module!=='undefined')module.exports={studios,studioRenderer,develop,developViewport}

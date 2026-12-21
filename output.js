@@ -134,6 +134,9 @@ function createOutput(){
     if(live(state)){download(blob,state.name+ext);cancel();panel.close()}
   }
   function finished(state){
+    finishPass(state).catch(error=>fail(state,error))
+  }
+  async function finishPass(state){
     if(!live(state))return
     const {s,acc}=state
     state.pass++
@@ -143,7 +146,10 @@ function createOutput(){
     if(!state.exporting&&(done||state.pass===1||performance.now()-state.displayed>240)){
       const sum=acc.resolve(state.pass)
       const filtered=denoise(s,sum,acc.guide,state.pass)
-      const pixels=develop(s,filtered,state.pass)
+      const pixels=await developViewport(s,filtered,state.pass,()=>live(state))
+      if(!live(state))return
+      const raw=done&&filtered!==sum?await developViewport(s,sum,state.pass,()=>live(state)):null
+      if(!live(state))return
       const depths=new Float32Array(s.w*s.h)
       for(let i=0;i<depths.length;i++)depths[i]=acc.guide[i*4+3]
       publish({pixels,s,depths})
@@ -154,7 +160,7 @@ function createOutput(){
         active=null;status.hidden=true;engine.classList.remove('busy')
         offerRefinement(s)
         latest=timed?null:s
-        library.remember(s,s.region?$('#regionView'):view,filtered===sum?null:develop(s,sum,state.pass))
+        library.remember(s,s.region?$('#regionView'):view,raw)
         return
       }
     }

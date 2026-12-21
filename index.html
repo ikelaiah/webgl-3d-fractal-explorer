@@ -4,14 +4,30 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Forma — 3D Fractal Explorer</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=pace1">
+<link rel="stylesheet" href="style.css?v=panel1">
 <header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
 <button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
 </div><nav>
 <button id="libraryButton" title="Library and history" aria-label="Library and history"><svg viewBox="0 0 24 24"><path d="M4 4v16m5-16v16m5-15 5 14"/></svg></button><button title="Help" data-icon="help"></button><button title="Fullscreen" data-icon="full"></button><button id="save" data-icon="camera">Save image</button></nav></header>
+<div id="workspace">
 <main>
 <canvas id="view" tabindex="0" aria-label="3D fractal. Drag to orbit, scroll to zoom, double click to focus."></canvas>
-<aside>
+<div id="regionBox" hidden></div>
+<canvas id="regionView" hidden></canvas>
+<div id="readout" hidden></div>
+<div id="renderStatus" hidden><div class="line"><span id="progressText"></span><button id="pauseRender">Pause</button><button id="stopRender">Cancel</button></div><progress id="renderProgress" max="1"></progress></div>
+<div id="focusNotice" class="line" hidden><span id="focusPrompt">Tap a surface to focus</span><button id="cancelFocus">Cancel</button></div>
+<button data-icon="tune" title="Show controls" hidden></button>
+<div id="zoom"><button data-icon="minus" title="Zoom out"></button><output id="factor"></output><button data-icon="plus" title="Zoom in"></button><button id="auto" data-icon="play" aria-pressed="false" title="Start auto-zoom (Z)">Auto-zoom</button>
+<select id="speed" aria-label="Auto-zoom speed" title="Time to double magnification">
+<option value="30">2× / 30s</option><option value="16">2× / 16s</option><option value="8">2× / 8s</option><option value="4" selected>2× / 4s</option><option value="2">2× / 2s</option><option value="1">2× / 1s</option>
+</select><button data-icon="reset" title="Reset view"></button></div>
+<button id="refine" hidden>Full detail</button>
+<div id="gpuNotice" role="status" hidden></div>
+<button id="engine" title="Change renderer"></button>
+<div id="hint">Drag to orbit <em>·</em> Scroll to zoom <em>·</em> Double-click to focus</div>
+</main>
+<aside aria-label="Fractal controls">
 <div class="panel-head">
 <div class="line title"><i data-icon="tune"></i>Controls<button id="performanceButton" title="Performance settings" aria-label="Performance settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-7h5"/></svg></button><button title="Hide controls" data-icon="right"></button></div>
 <div id="panels" role="group" aria-label="Controls">
@@ -23,6 +39,7 @@
 <div id="qualityRow" class="line" hidden><button id="renderButton" title="Render settings">Render ⚙</button>
 <select id="quality"><option>Interactive</option><option>Draft</option><option>High</option><option>Photo</option><option>Ultra</option><option>Cinematic</option><option>Custom</option></select>
 </div></div>
+<div id="panelBody">
 <section id="geometry">
 <details id="gallery" open>
 <summary>Fractal <span id="shapeName"></span></summary>
@@ -89,22 +106,9 @@
 <label class="line">ACES filmic curve<input type="checkbox" id="filmic" checked></label>
 <div id="effects"></div><button class="action" id="resetCamera">Reset camera settings</button>
 </div></section>
+</div>
 </aside>
-<div id="regionBox" hidden></div>
-<canvas id="regionView" hidden></canvas>
-<div id="readout" hidden></div>
-<div id="renderStatus" hidden><div class="line"><span id="progressText"></span><button id="pauseRender">Pause</button><button id="stopRender">Cancel</button></div><progress id="renderProgress" max="1"></progress></div>
-<div id="focusNotice" class="line" hidden><span id="focusPrompt">Tap a surface to focus</span><button id="cancelFocus">Cancel</button></div>
-<button data-icon="tune" title="Show controls" hidden></button>
-<div id="zoom"><button data-icon="minus" title="Zoom out"></button><output id="factor"></output><button data-icon="plus" title="Zoom in"></button><button id="auto" data-icon="play" aria-pressed="false" title="Start auto-zoom (Z)">Auto-zoom</button>
-<select id="speed" aria-label="Auto-zoom speed" title="Time to double magnification">
-<option value="30">2× / 30s</option><option value="16">2× / 16s</option><option value="8">2× / 8s</option><option value="4" selected>2× / 4s</option><option value="2">2× / 2s</option><option value="1">2× / 1s</option>
-</select><button data-icon="reset" title="Reset view"></button></div>
-<button id="refine" hidden>Full detail</button>
-<div id="gpuNotice" role="status" hidden></div>
-<button id="engine" title="Change renderer"></button>
-<div id="hint">Drag to orbit <em>·</em> Scroll to zoom <em>·</em> Double-click to focus</div>
-</main>
+</div>
 <dialog><form method="dialog"><button data-icon="close" title="Close"></button></form>
 <h1>Explore in 3D</h1>
 <p>Choose a palette and finish independently under Material. Use Neutral for untinted finishes. Press S to switch to Studio, then open Lighting to adjust the three lights, floor and backdrop. Double-click a lighting slider to restore its default.</p>
@@ -165,5 +169,5 @@
 <input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
 </dialog>
 <script src="formats.js"></script><script src="sampling.js"></script><script src="lab.js?v=pace1"></script><script src="library.js?v=pace1"></script>
-<script src="studio.js"></script><script src="controls.js"></script><script src="output.js?v=pace1"></script><script src="render.js"></script><script src="gpu.js?v=pace1"></script><script src="motion.js?v=gpufix1"></script><script src="kernel.js?v=gpufix2"></script><script src="accelerate.js?v=pace1"></script><script src="graphics.js?v=pace1"></script><script src="catalog.js?v=gpufix1"></script><script src="app.js?v=pace1"></script>
+<script src="studio.js?v=panel1"></script><script src="controls.js"></script><script src="output.js?v=panel1"></script><script src="render.js"></script><script src="gpu.js?v=pace1"></script><script src="motion.js?v=gpufix1"></script><script src="kernel.js?v=gpufix2"></script><script src="accelerate.js?v=pace1"></script><script src="graphics.js?v=pace1"></script><script src="catalog.js?v=gpufix1"></script><script src="app.js?v=panel1"></script>
 </html>

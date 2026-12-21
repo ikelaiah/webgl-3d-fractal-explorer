@@ -180,7 +180,7 @@ panels.forEach((button,i)=>{
   button.onclick=()=>{
     select('#panels',i)
     for(const item of panels)document.getElementById(item.getAttribute('aria-controls')).hidden=item!==button
-    $('aside').scrollTop=0
+    $('#panelBody').scrollTop=0
   }
 })
 // Keep the orbit pivot on the same material point when the twist changes.
@@ -419,7 +419,8 @@ async function drawStudioGPU(next){
         const start=performance.now()
         const result=await lab.hardware.submit({backend},s,0,s.h,null,live,()=>{})
         if(!result||!live())continue
-        const pixels=develop(s,result.pixels)
+        const pixels=await developViewport(s,result.pixels,1,live)
+        if(!live())continue
         if(view.width!==s.w)view.width=s.w
         if(view.height!==s.h)view.height=s.h
         ctx.putImageData(new ImageData(pixels,s.w),0,0)
@@ -479,7 +480,7 @@ function renderTile({id,s,start,end,mask,guide}){
 }
 function workerSource(){
   const constants='const materials='+JSON.stringify(materials)+',surfaceDefaults='+JSON.stringify(surfaceDefaults)+',studios='+JSON.stringify(studios)
-  const functions=[marchRadius,develop,studioRenderer,appearance,mandelboxSettings,gasketSpheres,renderer,renderTile]
+  const functions=[marchRadius,develop,developSteps,studioRenderer,appearance,mandelboxSettings,gasketSpheres,renderer,renderTile]
   return new Blob([constants,'\n',functions.join('\n'),`
 let map,lightMap
 onmessage=({data})=>{
@@ -975,13 +976,22 @@ view.onpointerdown=e=>{
   if(editor.focusAt(e)){e.preventDefault();return}
   view.setPointerCapture(e.pointerId);pointers.set(e.pointerId,e)
 }
-view.onlostpointercapture=e=>{pointers.delete(e.pointerId);pinch=null}
+function endGesture(e){
+  pointers.delete(e.pointerId)
+  pinch=null
+  if(view.hasPointerCapture(e.pointerId))view.releasePointerCapture(e.pointerId)
+}
+view.onpointerup=view.onpointercancel=view.onlostpointercapture=endGesture
+window.addEventListener('blur',()=>{
+  for(const pointer of pointers.values())endGesture(pointer)
+})
 function orbit(x,y){
   targetYaw-=x;targetPitch=Math.max(-1.56,Math.min(1.56,targetPitch+y));request()
 }
 view.onpointermove=e=>{
   const prev=pointers.get(e.pointerId)
   if(!prev)return
+  if(!e.buttons&&e.pointerType==='mouse'){endGesture(e);return}
   pointers.set(e.pointerId,e)
   if(pointers.size===2){
     const [a,b]=pointers.values(),d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)

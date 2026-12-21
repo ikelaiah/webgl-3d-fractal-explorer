@@ -12,12 +12,16 @@ button:hover{background:#ffffff12;color:white}
 svg{width:19px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #save{background:var(--mint);color:#07231e;font-weight:600;width:auto;padding:0 16px;height:38px;margin-left:7px}
 #save:hover{filter:brightness(1.1)}
-main{position:relative;height:calc(100dvh - 70px)}
+/* Keep the interactive canvas and its overlays inside their own column. */
+#workspace{position:relative;display:grid;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:100%;height:calc(100dvh - 70px)}
+main{position:relative;isolation:isolate;overflow:clip;min-width:0;min-height:0}
 #webgl{position:absolute;inset:0;pointer-events:none}
-#webgl,#view{width:calc(100% - var(--side));height:100%;touch-action:none;cursor:grab;outline-offset:-3px}
+#webgl,#view{display:block;width:100%;height:100%;touch-action:none;cursor:grab;outline-offset:-3px}
 #view:active{cursor:grabbing}
 aside,#zoom,[title="Show controls"],dialog{background:var(--panel);border:1px solid #ffffff20;box-shadow:0 14px 48px #0005;border-radius:17px}
-aside{position:absolute;right:24px;top:24px;width:300px;max-height:calc(100% - 48px);overflow:auto;scrollbar-width:thin}
+aside{position:relative;z-index:1;display:flex;flex-direction:column;align-self:start;margin-top:24px;width:300px;max-height:calc(100% - 48px);overflow:clip}
+#panelBody{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+aside button :is(svg,span,.swatch){pointer-events:none}
 .title{font-size:17px;font-weight:600;padding:12px 13px 12px 20px;border-bottom:1px solid var(--line)}
 .line{gap:10px}
 .line button,.line input{margin-left:auto}
@@ -41,12 +45,14 @@ output{float:right;color:#b5c0ca;font-weight:400;font-variant-numeric:tabular-nu
 #ranges output{font:13px monospace;color:var(--mint)}
 input{appearance:none;cursor:pointer}
 input[type=range]{width:100%;margin:14px 0 7px;height:4px;border-radius:6px;background:linear-gradient(to right,var(--mint) var(--v),#384149 var(--v))}
+/* Preserve the narrow track while giving mouse and touch a wider target. */
+aside input[type=range]{display:block;height:22px;margin:5px 0 0;background-position:center;background-size:100% 4px;background-repeat:no-repeat}
 input::-webkit-slider-thumb{appearance:none;background:var(--mint);width:13px;height:13px;border-radius:50%}
 #spin{width:34px;height:20px;background:#39424b;border-radius:18px;margin-block:0}
 #spin:before{content:"";display:block;width:14px;height:14px;margin:3px;border-radius:50%;background:white}
 #spin:checked{background:var(--mint)}
 #spin:checked:before{transform:translateX(14px);background:#122223}
-#zoom,#hint{position:absolute;left:calc((100% - var(--side))/2);transform:translateX(-50%);bottom:52px}
+#zoom,#hint{position:absolute;left:50%;transform:translateX(-50%);bottom:52px}
 #zoom{padding:4px;border-radius:13px}
 #factor{min-width:72px;text-align:center;color:white;font-size:14px}
 [title="Reset view"]{border-left:1px solid var(--line);border-radius:0;width:46px;margin-left:4px}
@@ -62,10 +68,9 @@ dialog::backdrop{background:#0009}
 form{float:right}h1{margin:0;font-size:22px}
 @media(max-width:1000px){#hint{display:none}#zoom{bottom:44px}}
 @media(max-width:760px){
-:root{--side:0px}header{height:58px;padding:0 12px;gap:6px}header span{display:none}main{height:calc(100dvh - 58px)}
-nav{gap:1px}#save{padding:0 10px;font-size:12px}b{font-size:20px}aside{right:10px;top:10px;max-height:calc(100% - 20px);z-index:3;width:min(300px,95vw)}#engine{left:8px;bottom:7px}
+:root{--side:0px}header{height:58px;padding:0 12px;gap:6px}header span{display:none}#workspace{height:calc(100dvh - 58px)}
+nav{gap:1px}#save{padding:0 10px;font-size:12px}b{font-size:20px}aside{position:absolute;right:10px;top:10px;margin:0;max-height:calc(100% - 20px);width:min(300px,calc(100% - 20px))}#engine{left:8px;bottom:7px}
 }
-.title{position:sticky;top:0;z-index:1;background:#14191e}
 #shapes{grid-template-columns:repeat(6,1fr);gap:6px}
 #shapes button{grid-column:span 2;height:74px;font-size:11px;min-width:0}
 #shapes .swatch{height:49px;width:65px}
@@ -86,7 +91,7 @@ section h2{margin:14px 0 10px}
 @media(max-height:780px){
 .title{padding-block:5px}
 #ranges label{margin-top:8px}
-input[type=range]{margin-block:10px 4px}
+aside input[type=range]{margin-block:2px 0}
 #shapes button{height:64px}
 #shapes .swatch{height:34px;width:45px}
 }
@@ -142,8 +147,8 @@ input[type=range]{margin-block:10px 4px}
   #auto{font-size:0;gap:0}
   #speed{font-size:11px}
 }
-.panel-head{position:sticky;top:0;z-index:2;background:#14191e;border-bottom:1px solid var(--line)}
-.panel-head .title{position:static;border:0;padding-bottom:2px}
+.panel-head{flex:none;background:#14191e;border-bottom:1px solid var(--line)}
+.panel-head .title{border:0;padding-bottom:2px}
 #panels,#sourceSelect{display:flex;gap:2px;background:#090d12;padding:3px;border-radius:10px}
 #panels{margin:6px 14px 12px}
 #panels button,#sourceSelect button{height:31px;flex:1;border-radius:7px;font-size:13px}
@@ -158,7 +163,7 @@ input[type=range]{margin-block:10px 4px}
 .note{font-size:12px;color:#adb7c0;line-height:1.5;margin:14px 0 0}
 #lighting .range{display:block;flex:1;margin:10px 0 2px;font-size:13px}
 #lighting output{font:13px monospace;color:var(--mint)}
-#lighting input[type=range]{margin:11px 0 6px}
+#lighting input[type=range]{margin:2px 0 0}
 #lighting input[type=color]{width:32px;height:30px;background:none;border:1px solid #ffffff42;border-radius:8px;padding:3px}
 #lighting input::-webkit-color-swatch-wrapper{padding:0}
 #lighting input::-webkit-color-swatch{border:0;border-radius:4px}
@@ -195,12 +200,11 @@ input[type=range]{margin-block:10px 4px}
 #cameraPanel output,#surfacePanel .range output,#exportPanel output{font:13px monospace;color:var(--mint)}
 #cameraPanel select,#exportPanel select{font-size:13px}
 #cameraPanel h2{border-top:1px solid var(--line);padding-top:16px}
-#cameraPanel input[type=range],#properties input[type=range]{margin:10px 0 5px}
+#cameraPanel input[type=range],#properties input[type=range]{margin:2px 0 0}
 #lighting .variation{margin:10px 0}
 #lighting .adjust .variation{margin:6px 0}
 input[type=checkbox]:not(#spin){appearance:auto;accent-color:var(--mint);width:17px;height:17px}
 #renderStatus,#focusNotice{position:absolute;left:15px;top:15px;padding:10px 14px;background:#0d141bed;border:1px solid #ffffff24;border-radius:12px;font-size:12px;color:#eef6ff}
-#renderStatus{width:min(302px,calc(100% - var(--side) - 90px))}
 #cancelFocus{pointer-events:auto}
 #stopRender,#cancelFocus{font-size:12px;color:var(--mint);height:24px;width:auto}
 progress{display:block;width:100%;height:5px;accent-color:var(--mint);margin:6px 0}
@@ -232,7 +236,7 @@ progress{display:block;width:100%;height:5px;accent-color:var(--mint);margin:6px
 #entries button,#pauseRender{font-size:12px;margin:0;padding:0 4px;height:24px;color:var(--mint);width:auto}
 #pauseRender{margin-left:auto}
 #stopRender{margin:0}
-#renderStatus{width:min(355px,calc(100% - var(--side) - 82px))}
+#renderStatus{width:min(355px,calc(100% - 82px))}
 #readout{position:absolute;top:84px;left:15px;color:#c4eee5;background:#081018df;font:11px/1.7 monospace;border-radius:10px;white-space:pre-line;pointer-events:none;padding:10px 13px}
 #regionBox,#regionView{position:absolute;outline:1px dashed var(--mint);pointer-events:none}
 .selecting #view{cursor:crosshair}
@@ -255,6 +259,10 @@ progress{display:block;width:100%;height:5px;accent-color:var(--mint);margin:6px
 
 #refine{position:absolute;bottom:46px;left:20px;width:auto;height:29px;padding:0 10px;background:#101921e8;border:1px solid #34434b;color:var(--mint);font-size:12px}
 #refine:hover{border-color:var(--mint)}
+@media(max-height:320px){
+  aside{overflow:auto}
+  #panelBody{flex:none;overflow:visible}
+}
 @media(max-width:850px){#refine{bottom:auto;top:60px;left:10px}}
 
 #gpuNotice{position:absolute;left:16px;bottom:86px;max-width:min(360px,80%);padding:9px 12px;border:1px solid var(--line);background:#10161cf5;border-radius:10px;color:#e2ebf2;font-size:13px}

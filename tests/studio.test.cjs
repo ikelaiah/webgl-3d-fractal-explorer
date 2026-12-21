@@ -108,3 +108,16 @@ test('16-bit PNG preserves low bits, APNG includes both frames and ZIP has a cen
   const zip=Buffer.from(await (await fmt.zip([{name:'still.png',blob:png.blob()},{name:'orbit.png',blob:apng.blob()}])).arrayBuffer())
   assert.equal(zip.readUInt16LE(zip.length-12),2)
 })
+
+test('Studio viewport yields for input, preserves pixels and drops interrupted frames',async()=>{
+  const {develop,developViewport}=require('../studio.js')
+  const s={w:512,h:320,bloom:.12,vignette:.3,temperature:5300}
+  const buffer=Float32Array.from({length:s.w*s.h*4},(_,i)=>i%4===3?1:(i%300)/93)
+  const expected=develop(s,buffer)
+  const pixels=await developViewport(s,buffer,1,()=>true)
+  assert.deepEqual(pixels,expected)
+  let checks=0
+  const cancelled=await developViewport(s,buffer,1,()=>++checks<3)
+  assert.equal(cancelled,undefined)
+  assert.equal(checks,3)
+})
