@@ -103,8 +103,8 @@ function createLab(){
   }catch{}
   function workerInfo(){
     $('#workerInfo').textContent=localOnly?'Background workers unavailable. Using the main thread.':
-      cores+' logical processor'+(cores===1?'':'s')+' available. Auto uses '+workerCount(cores,'auto')+
-      (cores>2?' and leaves two free.':'.')+(studio?' Workload and battery saver can lower usage.':'')
+      cores+' logical processor'+(cores===1?'':'s')+' available. Auto uses up to '+workerCount(cores,'auto')+
+      (cores>2?' and leaves two free.':'.')+(studio&&policy.windows?' Auto adjusts the worker count during motion.':'')+(studio?' Workload and battery saver can lower usage.':'')
   }
   workers.onchange=()=>{
     try{localStorage.setItem('forma.workers',workers.value)}catch{}

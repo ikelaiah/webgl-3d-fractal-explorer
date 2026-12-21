@@ -719,25 +719,38 @@ function createGPU(canvas,source,normalOnly=false) {
     const target=gl.createFramebuffer()
     const attachments=[gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]
     const textures=attachments.map(()=>gl.createTexture())
-    let width=0,height=0
+    let width=0,height=0,presenter
+    draw.present=(s,to)=>{
+      try{
+        presenter??=glPresentation(gl,canvas,textures)
+        return presenter(s,to)
+      }finally{
+        gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,null)
+        gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,maskTexture)
+        gl.useProgram(program)
+      }
+    }
     draw.sample=(s,from,rows,mask)=>{
       gl.bindFramebuffer(gl.FRAMEBUFFER,target)
       try{
-        if(width!==s.w||height<rows){
-          width=s.w;height=rows
+        const required=s.resident?s.h:rows
+        if(width!==s.w||height<required){
+          width=s.w;height=required
           textures.forEach((t,i)=>{
             gl.bindTexture(gl.TEXTURE_2D,t)
             gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
             gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,width,height,0,gl.RGBA,gl.FLOAT,null)
             gl.framebufferTexture2D(gl.FRAMEBUFFER,attachments[i],gl.TEXTURE_2D,t,0)
           })
           gl.drawBuffers(attachments)
           if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Floating point framebuffer unavailable')
         }
-        gl.viewport(0,0,s.w,rows)
+        gl.viewport(0,s.resident?from:0,s.w,rows)
         gl.bindTexture(gl.TEXTURE_2D,maskTexture)
         if(mask)gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,s.w,rows,0,gl.RED,gl.UNSIGNED_BYTE,mask)
-        draw({...s,strip:from,linear:true,masked:!!mask},true)
+        draw({...s,strip:s.resident?0:from,linear:true,masked:!!mask},true)
+        if(s.resident)return glStripDone(gl)
         const buffers=attachments.map((a,i)=>{
           if(i===1&&s.skipGuide)return null
           const buffer=new Float32Array(s.w*rows*4)

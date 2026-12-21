@@ -19,6 +19,7 @@ function createOutput(){
     box.onchange=describe
     return box
   })
+  const processor=displayProcessor()
   let active=null,latest=null,cache,frameCache
   const filename=()=>(studio?'Forma-Studio-':'Forma-')+shapes[kind].name+'-'+shapes[kind].variants[variant]+'-'+themes[theme][0]+'-'+materials[material].name
   const seconds=state=>((state.paused||performance.now())-state.start)/1000
@@ -75,6 +76,7 @@ function createOutput(){
   }
   function cancel(){
     if(!active)return
+    processor.cancel()
     clearTimeout(active.deadline)
     if(!active.exporting&&active.s?.fullDetail){
       current.reduced=true
@@ -166,11 +168,16 @@ function createOutput(){
   }
   async function display(state,sum,guide,done,depths){
     const {s,pass}=state
-    const filtered=denoise(s,sum,guide,pass)
-    const pixels=await developViewport(s,filtered,pass,()=>live(state))
+    const result=policy.windows&&!localOnly?await processor.run(s,sum,guide,pass,done):null
     if(!live(state))return
-    const raw=done&&filtered!==sum?await developViewport(s,sum,pass,()=>live(state)):null
-    if(!live(state))return
+    let pixels=result?.pixels,raw=result?.raw
+    if(!result){
+      const filtered=denoise(s,sum,guide,pass)
+      pixels=await developViewport(s,filtered,pass,()=>live(state))
+      if(!live(state))return
+      raw=done&&filtered!==sum?await developViewport(s,sum,pass,()=>live(state)):null
+      if(!live(state))return
+    }
     if(!depths){
       depths=new Float32Array(s.w*s.h)
       for(let i=0;i<depths.length;i++)depths[i]=guide[i*4+3]

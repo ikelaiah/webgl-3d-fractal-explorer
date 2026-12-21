@@ -1,7 +1,7 @@
 // On Windows, even getContext, shader validation or a one-pixel readback
 // can block the calling thread. Keep all driver calls in a disposable worker.
 function graphicsThread(){
-  let device
+  let device,verified=false
   onmessage=async({data:{s,from,rows,mask}})=>{
     try{
       if(!device){
@@ -35,14 +35,43 @@ function graphicsThread(){
           // Exercise the actual shader, float targets and readback in one
           // workgroup before accepting any full-width Studio requests.
           const probe={...s,w:8,h:8,refH:8,frameWidth:8,frameHeight:8,left:0,top:0,
-            samples:1,bounces:0,transparent:false,skipGuide:false}
+            samples:1,bounces:0,transparent:false,skipGuide:false,resident:false}
           const [rgb,guide]=await device.sample(probe,0,8)
           if(!rgb.every(Number.isFinite)||!guide.every(Number.isFinite)||rgb[3]!==1)
             throw Error('Studio test render failed')
           postMessage({stage:'first strip'})
         }
       }
-      if(mode==='Normal'){
+      if(s.resident){
+        // Optional presentation resources are independent of the trace
+        // pipeline. Unsupported contexts retry the ordinary float path.
+        try{
+          if(!verified){
+            // Test the optional float-texture-to-bitmap path once. Some
+            // drivers return opaque black even with a complete framebuffer.
+            const probe={...s,w:8,h:8,refH:8,frameWidth:8,frameHeight:8,left:0,top:0}
+            const [linear]=await device.sample({...probe,resident:false},0,8)
+            await device.sample(probe,0,8)
+            const test=device.present(probe,probe)
+            const ctx=new OffscreenCanvas(8,8).getContext('2d')
+            try{ctx.drawImage(test,0,0)}finally{test.close()}
+            const pixels=ctx.getImageData(0,0,8,8).data
+            const expected=develop(probe,linear)
+            if(pixels.some((v,i)=>Math.abs(v-expected[i])>2))throw Error('Preview colour test failed')
+            verified=true
+          }
+          if(s.presentPose){
+            const bitmap=device.present(s,s.presentPose)
+            postMessage({bitmap},[bitmap])
+          }else{
+            await device.sample(s,from,rows)
+            postMessage({stored:true})
+          }
+        }catch(error){
+          console.warn('GPU preview unavailable',error.message)
+          postMessage({unsupported:true})
+        }
+      }else if(mode==='Normal'){
         const pixels=device.strip(s,from,rows)
         postMessage({pixels,software:device.software},[pixels.buffer])
       }else{
@@ -57,12 +86,14 @@ function graphicsThread(){
 function graphicsSource(mode,kind,variant){
   const data={mode,materials,surfaceDefaults,studios}
   const functions=[marchRadius,appearance,mandelboxSettings,gasketSpheres,configureShader,graphicsThread]
+  if(mode!=='Normal')functions.push(develop,developSteps)
   if(mode==='WebGPU'){
     Object.assign(data,{source:kernelSource(kind),kernelLayout})
-    functions.push(createCompute)
+    functions.push(createCompute,previewTransform,computePresentation)
   }else{
     data.source=shapeShader(kind,mode!=='Normal',variant)
     functions.push(createGPU)
+    if(mode!=='Normal')functions.push(previewTransform,glPresentation,glStripDone)
   }
   return new Blob(['const {',Object.keys(data).join(','),'}=',JSON.stringify(data),';\n',
     functions.join('\n'),'\ngraphicsThread()'],{type:'text/javascript'})
@@ -84,7 +115,7 @@ function graphicsDevice(mode,kind,variant=0){
   }
   worker.onerror=worker.onmessageerror=e=>{e.preventDefault();close(e.message||'Graphics worker unavailable')}
   worker.onmessage=({data})=>{
-    if(!pending)return
+    if(!pending){data.bitmap?.close();return}
     if(data.device)device=data.device
     if(data.stage){pending.stage=data.stage;return}
     if(data.error){close(data.error);return}

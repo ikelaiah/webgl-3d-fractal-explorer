@@ -401,7 +401,7 @@ function completeGPU(s,started,backend,device){
 
 // Keep the most recent camera pose while a Studio strip is in flight.
 // Previews and final passes share the scheduler so they never race a readback.
-let studioQueued,studioDrawing=false
+let studioQueued,studioDrawing=false,bitmapContext
 async function drawStudioGPU(next){
   studioQueued=next
   if(studioDrawing)return
@@ -417,13 +417,26 @@ async function drawStudioGPU(next){
         const backend=await lab.hardware.choose(s)
         if(!backend)throw Error('GPU unavailable')
         const start=performance.now()
-        const result=await lab.hardware.submit({backend},s,0,s.h,null,live,()=>{})
-        if(!result||!live())continue
-        const pixels=await developViewport(s,result.pixels,1,live)
-        if(!live())continue
-        if(view.width!==s.w)view.width=s.w
-        if(view.height!==s.h)view.height=s.h
-        ctx.putImageData(new ImageData(pixels,s.w),0,0)
+        if(bitmapContext===undefined){
+          try{bitmapContext=surface.getContext('bitmaprenderer')}
+          catch{bitmapContext=null}
+        }
+        const camera=bitmapContext?()=>current:null
+        const result=await lab.hardware.submit({backend,camera},s,0,s.h,null,live,()=>{})
+        if(!result||!live()){result?.bitmap?.close();continue}
+        if(result.bitmap){
+          if(surface.width!==s.w)surface.width=s.w
+          if(surface.height!==s.h)surface.height=s.h
+          bitmapContext.transferFromImageBitmap(result.bitmap)
+          surface.hidden=false
+        }else{
+          const pixels=await developViewport(s,result.pixels,1,live)
+          if(!live())continue
+          if(view.width!==s.w)view.width=s.w
+          if(view.height!==s.h)view.height=s.h
+          ctx.putImageData(new ImageData(pixels,s.w),0,0)
+          surface.hidden=true
+        }
         completeGPU(s,start,backend.name,backend.device)
       }catch(error){
         if(!studio||output.exporting||$('#device').value!==s.engineMode||current.kind!==s.kind)continue
@@ -499,6 +512,19 @@ onmessage=({data})=>{
 const pool=[]
 const motion=createMotionBuffer(view,ctx,policy.windows?110000:315000)
 let job,serial=0,frame,timer,lastTick=0,current
+const navigation=navigationCalibration()
+const projection=studioMotion(motion,(pose,data)=>{
+  if(!current?.preview||!current.cpu||current.key!==pose.key||output.exporting||!moving())return false
+  if(view.width!==data.width)view.width=data.width
+  const h=data.pixels.length/(4*data.width)
+  if(view.height!==h)view.height=h
+  ctx.putImageData(new ImageData(data.pixels,data.width),0,0)
+  surface.hidden=true
+  return true
+})
+function motionFor(s){
+  return policy.windows&&s.studio&&!localOnly?projection:motion
+}
 const library=createLibrary()
 const output=createOutput()
 let cpuPixels=policy.windows?8192:16000,gpuPixels=650000,phase=0
@@ -529,8 +555,7 @@ refine.onclick=()=>{
   refine.hidden=true
   draw(false,false,true)
 }
-function cpuLabel(load=1){
-  const count=lab.workerLimit(load)
+function cpuLabel(load=1,count=lab.workerLimit(load)){
   return localOnly?'CPU · single thread':'CPU · '+count+(count===1?' worker':' workers')
 }
 // A host policy may refuse blob workers synchronously or report an error
@@ -539,6 +564,7 @@ function cpuLabel(load=1){
 function useLocalCPU(error){
   if(localOnly)return
   localOnly=true
+  projection.stop()
   console.warn('Workers unavailable, using the main thread',error.message||error.type)
   for(const worker of pool.splice(0)){
     worker.onmessage=worker.onerror=worker.onmessageerror=null
@@ -588,30 +614,47 @@ function startWorkers(limit){
 function dispatch(worker){
   if(worker.pending||!job||job.paused||worker.index>=job.limit||!job.tiles.length)return
   const {id,s}=job
-  const start=job.tiles.pop(),end=Math.min(start+job.rows,job.to)
+  const task=job.tiles.pop()
+  const start=job.grid?task.start:task,end=job.grid?task.end:Math.min(start+job.rows,job.to)
+  const scene=job.grid?{...s,w:task.width,left:task.left,frameWidth:s.w,frameHeight:s.h}:s
   const mask=job.mask?.slice((start-job.from)*s.w,(end-job.from)*s.w)
   const updateHDR=s.hdrId&&worker.hdrId!==s.hdrId?panoramas.get(s.hdrId):null
   const updatePhotons=s.photonKey&&worker.photonKey!==s.photonKey?job.photons:null
   if(updateHDR)worker.hdrId=s.hdrId
   if(updatePhotons)worker.photonKey=s.photonKey
-  worker.pending={id,start}
+  worker.pending={id,start:task}
   // Some blocked workers never raise an error. Watch the small interactive
   // tiles. Deliberately expensive path tracing and exports can take longer.
   if(policy.windows&&!localOnly&&!job.exporting&&(s.preview||!s.level)){
     worker.timeout=setTimeout(()=>useLocalCPU(Error('Worker stopped responding')),5000)
   }
-  try{worker.postMessage({id,s,start,end,mask,guide:job.guide,updateHDR,updatePhotons})}
+  try{worker.postMessage({id,s:scene,start,end,mask,guide:job.guide,updateHDR,updatePhotons})}
   catch(error){useLocalCPU(error)}
 }
 function receive({data:{id,start,pixels,depth,guides}}){
   clearTimeout(this.timeout)
+  const task=this.pending?.start
   this.pending=null
   if(job?.id===id){
     const pos=(start-job.from)*job.s.w
-    if(job.tile)job.tile(pixels,pos*4,guides)
-    else job.pixels.set(pixels,pos*4)
-    job.depths?.set(depth,pos)
+    if(job.grid){
+      for(let y=start;y<task.end;y++){
+        const i=(y-start)*task.width,dst=y*job.s.w+task.left
+        job.pixels.set(pixels.subarray(4*i,4*(i+task.width)),4*dst)
+        job.depths.set(depth.subarray(i,i+task.width),dst)
+      }
+    }else{
+      if(job.tile)job.tile(pixels,pos*4,guides)
+      else job.pixels.set(pixels,pos*4)
+      job.depths?.set(depth,pos)
+    }
     job.done+=pixels.length/4
+    // Give new edges and the zoom target to the next projection early.
+    // Zero depths mark all pixels still waiting for a worker.
+    if(job.grid&&!job.sent&&job.done>=job.total/3&&job.done<job.total&&moving()&&!localOnly){
+      job.sent=true
+      projection.remember({s:job.s,pixels:job.pixels,depths:job.depths,partial:true})
+    }
     job.update?.(job.done/job.total)
     if(job.done===job.total){
       const ready=job
@@ -623,16 +666,19 @@ function receive({data:{id,start,pixels,depth,guides}}){
 }
 function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,finish:complete=finish}={}){
   const n=s.w*(to-from)
-  const limit=localOnly?1:lab.workerLimit(s.load)
+  const grid=policy.windows&&s.studio&&s.preview&&!s.ortho&&!localOnly
+  const cap=localOnly?1:lab.workerLimit(s.load)
+  const limit=grid&&moving()&&$('#workers').value==='auto'?navigation.limit(cap):cap
   const tilePixels=localOnly?(policy.windows?768:1536):policy.windows&&!exporting?2048:4096
   let rows=Math.max(1,Math.floor(tilePixels/s.w))
   if(s.preview&&!localOnly){
     const split=Math.ceil(s.h/(2*limit))
     rows=policy.windows?Math.min(rows,split):split
   }
-  const tiles=[]
-  let total=0
-  for(let start=from;start<to;start+=rows){
+  const focus=zoom!==targetZoom?[.5+anchorX,.5-anchorY]:[.5,.5-s.lift]
+  const tiles=grid?navigationTiles(s.w,s.h,limit,tilePixels,focus,projection.priority(s)):[]
+  let total=grid?n:0
+  if(!grid)for(let start=from;start<to;start+=rows){
     const end=Math.min(start+rows,to)
     if(mask&&!mask.subarray((start-from)*s.w,(end-from)*s.w).includes(1))continue
     tiles.push(start);total+=(end-start)*s.w
@@ -640,9 +686,10 @@ function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,fin
   const needed=Math.min(limit,tiles.length)
   if(!localOnly&&pool.length<needed)startWorkers(needed)
   const center=(from+to)/2
-  tiles.sort((a,b)=>Math.abs(b-center)-Math.abs(a-center))
-  job={s,exporting,id:++serial,started:performance.now(),tiles,rows,from,to,done:0,update,tile,total,finish:complete,mask,guide,photons,limit,
+  if(!grid)tiles.sort((a,b)=>Math.abs(b-center)-Math.abs(a-center))
+  job={s,grid,exporting,id:++serial,started:performance.now(),tiles,rows,from,to,done:0,update,tile,total,finish:complete,mask,guide,photons,limit,
     pixels:tile?null:new Uint8ClampedArray(n*4),depths:exporting||tile?null:new Float32Array(n)}
+  if(grid)engine.textContent=cpuLabel(s.load,limit)
   if(!total){
     const empty=job;job=null;complete(empty)
   }else pool.forEach(dispatch)
@@ -650,7 +697,7 @@ function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,fin
 function publish(ready){
   const {s,pixels}=ready
   if(s.region){lab.publishRegion(s,pixels);return}
-  if(!s.ortho)motion.remember({s,pixels,depths:ready.depths})
+  if(!s.ortho)motionFor(s).remember({s,pixels,depths:ready.depths})
   if(view.width!==s.w)view.width=s.w
   if(view.height!==s.h)view.height=s.h
   ctx.putImageData(new ImageData(pixels,s.w),0,0)
@@ -658,11 +705,11 @@ function publish(ready){
 }
 function finish(ready){
   const {s}=ready
-  lab.record(s,cpuLabel(s.load),performance.now()-ready.started)
+  lab.record(s,cpuLabel(s.load,ready.limit),performance.now()-ready.started)
   if(s.preview){
     const stationary=policy.windows&&!frame&&s===current
     if(s.ortho||stationary)publish(ready)
-    else motion.remember(ready)
+    else motionFor(s).remember({s,pixels:ready.pixels,depths:ready.depths})
     const elapsed=Math.max(1,performance.now()-ready.started)
     if(policy.windows){
       previewRate=ready.total/elapsed
@@ -670,7 +717,7 @@ function finish(ready){
     }else if(elapsed>55||elapsed<30)cpuPixels=Math.max(6000,Math.min(90000,cpuPixels*(elapsed>55?.8:1.14)))
     // The animation loop will project these samples at the latest pose.
     if(frame)return
-    if(!s.ortho&&!stationary&&motion.present(current))surface.hidden=true
+    if(!s.ortho&&!stationary&&motionFor(current).present(current))surface.hidden=true
     rest()
   }else{
     publish(ready)
@@ -741,6 +788,9 @@ function tick(now){
   frame=0
   if(opening){paintOpening();return}
   const elapsed=lastTick?now-lastTick:16
+  if(lastTick&&policy.windows&&current?.studio&&current.cpu&&current.preview&&$('#workers').value==='auto'){
+    navigation.sample(elapsed)
+  }
   const dt=Math.max(1,Math.min(100,elapsed))
   if(lastTick&&gpu&&current?.preview&&!current.cpu){
     // Direct WebGL presentation is asynchronous. Use the actual animation
@@ -800,7 +850,7 @@ function draw(preview,intermediate=false,fullDetail=false){
   const value=(zoom<100?zoom.toFixed(2):Math.round(zoom).toLocaleString('en-US'))+'×'
   if($('#factor').value!==value)$('#factor').value=value
   const label=studioGPU?s.engineMode+' · GPU':useGPU?(gpu?.software?'WebGL 2 · Software':'WebGL 2 · GPU'):cpuLabel(s.load)
-  if(engine.textContent!==label)engine.textContent=label
+  if(!(preview&&job?.grid&&!useGPU)&&engine.textContent!==label)engine.textContent=label
   engine.classList.add('busy')
   if(useGPU){
     job=null
@@ -840,7 +890,7 @@ function draw(preview,intermediate=false,fullDetail=false){
         }})
       }else cpu(s)
     }
-    if(preview&&!s.ortho&&(!policy.windows||moving())&&motion.present(s))surface.hidden=true
+    if(preview&&!s.ortho&&(!policy.windows||moving())&&motionFor(s).present(s))surface.hidden=true
   }
 }
 function request(keepOpening=false){
@@ -857,7 +907,7 @@ function request(keepOpening=false){
 document.addEventListener('visibilitychange',()=>{lastTick=0})
 function setStudio(enabled){
   if(enabled)closeNormalGPU(true)
-  else lab.hardware.release(true)
+  else{projection.stop();lab.hardware.release(true);surface.hidden=true}
   studio=enabled
   updateEngine()
   editor.mode(studio)

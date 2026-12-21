@@ -1,6 +1,6 @@
 // Store actual ray hits. Each sample is transformed from its original camera
 // to the current camera, never from an already resampled image.
-function createMotionBuffer(canvas,context,maxPixels=315000){
+function createMotionBuffer(canvas,context,maxPixels=315000,report){
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
   let frames=[],key,width,height,image,rgba,depth,sky,backdrop
   const pyramid=[]
@@ -30,6 +30,7 @@ function createMotionBuffer(canvas,context,maxPixels=315000){
     if(key!==frame.s.key){frames=[];key=frame.s.key}
     if(!frame.s.preview)frames=[]
     // Bound the cost of a redraw independently of the time spent moving.
+    if(frames[0]?.partial)frames.shift()
     frames.unshift(frame)
     let count=0
     frames=frames.filter(f=>{
@@ -132,6 +133,17 @@ function createMotionBuffer(canvas,context,maxPixels=315000){
       return true
     })
     if(!density)return false
+    if(report){
+      // Depth holes next to a real hit indicate a newly exposed edge.
+      // Prefer these over solid sky and already well-sampled surfaces.
+      const map=new Uint8Array(16*12)
+      for(let y=1;y<height-1;y+=2)for(let x=1,i=y*width+1;x<width-1;x+=2,i+=2){
+        const k=Math.floor(y*12/height)*16+Math.floor(x*16/width)
+        if(rgba[i])map[k]=Math.min(255,map[k]+1)
+        else if(rgba[i-1]||rgba[i+1]||rgba[i-width]||rgba[i+width])map[k]=Math.min(255,map[k]+6)
+      }
+      report(map)
+    }
     const levels=Math.max(1,Math.min(4,Math.ceil(Math.log2(width*height/density)/2)+1))
     fillGaps(rgba,s.distance<.5?4:levels)
     if(s.studio){

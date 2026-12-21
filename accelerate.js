@@ -77,7 +77,7 @@ async function createCompute(adapter,source){
     const uniform={uniform1f:put,uniform1i:put,uniform3fv:put,uniform4fv:put}
     const allocate=(size,usage)=>device.createBuffer({size,usage})
     const params=allocate(values.byteLength,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST)
-    let capacity=0,buffers=[],staging,maskData,group,lost=false
+    let capacity=0,buffers=[],staging,maskData,group,presenter,lost=false
     device.lost.then(()=>{lost=true})
     device.onuncapturederror=event=>{console.warn(event.error.message);lost=true}
     async function sample(s,from,rows,mask){
@@ -103,6 +103,14 @@ async function createCompute(adapter,source){
       pass.setBindGroup(0,group)
       pass.dispatchWorkgroups(Math.ceil(s.w/8),Math.ceil(rows/8))
       pass.end()
+      if(s.resident){
+        presenter??=await computePresentation(device)
+        presenter.store(encoder,buffers,s,from,bytes)
+        device.queue.submit([encoder.finish()])
+        await device.queue.onSubmittedWorkDone()
+        if(lost)throw Error('WebGPU preview failed')
+        return
+      }
       const size=s.skipGuide?bytes:2*bytes
       encoder.copyBufferToBuffer(buffers[0],0,staging,0,bytes)
       if(!s.skipGuide)encoder.copyBufferToBuffer(buffers[1],0,staging,bytes,bytes)
@@ -116,7 +124,7 @@ async function createCompute(adapter,source){
     }
     const info=adapter.info
     const name=info?.description||[info?.vendor,info?.architecture].filter(Boolean).join(' ')
-    return {sample,device:name||'GPU',destroy:()=>device.destroy()}
+    return {sample,present:(s,to)=>presenter.present(s,to),device:name||'GPU',destroy:()=>device.destroy()}
   }catch(e){device.destroy();throw e}
 }
 
@@ -145,7 +153,7 @@ function hardwareScheduler(){
         catch(e){gpuNotice(e.message+' · Using CPU');return null}
       }
       const worker=isolated
-      return {name:mode,sample:worker.sample,get device(){return worker.device},pace:worker}
+      return {name:mode,sample:worker.sample,strip:worker.strip,get device(){return worker.device},pace:worker}
     }
     if(mode!=='WebGL 2'&&navigator.gpu&&!(mode==='Auto'&&gpu?.software)){
       // A camera change can race compilation. Discard stale pipelines and
@@ -182,9 +190,10 @@ function hardwareScheduler(){
     // Geometry is only consumed by the first accumulation pass. Skip the
     // second float readback during navigation and on subsequent samples.
     const skipGuide=!!(s.preview||s.intermediate||s.pass)
-    const frame=skipGuide?{...s,skipGuide}:s
+    const resident=!!(state.camera&&s.preview&&backend.strip&&!backend.pace.noBitmap)
+    const frame=skipGuide?{...s,skipGuide,resident}:s
     // Accumulate final strips directly. Only previews need a staging image.
-    const pixels=tile?null:new Float32Array((to-from)*s.w*4)
+    const pixels=tile||resident?null:new Float32Array((to-from)*s.w*4)
     const guides=tile||skipGuide?null:new Float32Array(pixels.length)
     const pace=backend.pace||backend
     let budget=pace.budget||(policy.windows?1024:backend.name==='WebGPU'?32768:8192)
@@ -196,10 +205,18 @@ function hardwareScheduler(){
       const region=mask?.subarray(offset,next)
       if(!region||region.includes(1)){
         const t=performance.now()
-        const [rgb,g]=await backend.sample(frame,y,rows,region?.includes(0)?region:null)
-        if(!alive())return
-        if(tile)tile(rgb,offset*4,g)
-        else{pixels.set(rgb,offset*4);guides?.set(g,offset*4)}
+        if(resident){
+          const result=await backend.strip(frame,y,rows)
+          if(result.unsupported){
+            pace.noBitmap=true
+            return run(state,s,from,to,mask,alive,update,tile)
+          }
+        }else{
+          const [rgb,g]=await backend.sample(frame,y,rows,region?.includes(0)?region:null)
+          if(!alive())return
+          if(tile)tile(rgb,offset*4,g)
+          else{pixels.set(rgb,offset*4);guides?.set(g,offset*4)}
+        }
         // The shortened last strip is not a throughput sample.
         if(y+rows<to||rows*s.w>=budget*s.load*.75){
           budget=stripBudget(budget,rows*s.w/s.load,performance.now()-t,policy.windows?32768:131072)
@@ -209,6 +226,16 @@ function hardwareScheduler(){
       }
       y+=rows
       update((y-from)/(to-from))
+    }
+    if(resident){
+      if(!alive())return
+      const result=await backend.strip({...frame,presentPose:state.camera()},0,0)
+      if(result.unsupported){
+        pace.noBitmap=true
+        return run(state,s,from,to,mask,alive,update,tile)
+      }
+      if(!alive()){result.bitmap.close();return}
+      return result
     }
     return {pixels,guides}
   }

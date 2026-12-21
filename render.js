@@ -490,6 +490,26 @@ function renderer(s) {
       if(t>end)break
     }
   }
+  // Lower bounds for shadow rays, independent of the number of folds.
+  // Menger triples the radius then subtracts at most 1.5*sqrt(3);
+  // the final max-component norm is at least length/sqrt(3). Both
+  // twofold gaskets subtract at most 1.37 per iteration. The other
+  // bounds apply only outside the analytic shells in raw().
+  const shell=kind===8?(sqrt(variant===1?2:5/3)+.18)/(variant===1?1.38:1.12):0
+  const bounded=studio&&!s.sample&&(kind<=3||kind===5||kind===6||kind===8)
+  const stretch=1+1.5*abs(twist||0)
+  function clearSegment(x,y,z,lx,ly,lz,b,start,end,sharp){
+    // Closest point on the finite segment, including rays leaving it.
+    const u=max(start,min(end,-b/(lx*lx+ly*ly+lz*lz)))
+    const r=sqrt((x+u*lx)**2+(y+u*ly)**2+(z+u*lz)**2)-1e-8
+    const required=end*stretch/sharp
+    if(kind===0)return r>2&&.346*r>required
+    if(kind===1)return r*.57735-.75>required
+    if(kind<=3)return r-1.37>required
+    if(kind===5)return r-1.22>max(.02,required)
+    if(kind===6)return r-1.35>max(.25,required)
+    return r-shell>max(.32,required)
+  }
   // March from the actual shading point toward each light. The smallest
   // angular clearance along this segment estimates the shadow penumbra.
   function visibility(x,y,z,lx,ly,lz,range,e,hard=false){
@@ -499,6 +519,9 @@ function renderer(s) {
     if(disc<=0)return 1
     const edge=sqrt(disc),end=min(range,edge-b)
     let t=max(e*3,-b-edge),vis=1
+    // Even the widest penumbra is clear when sharp*d/t >= 1 for
+    // every point in the segment. Otherwise keep every original step.
+    if(bounded&&t<end&&clearSegment(x,y,z,lx,ly,lz,b,t,end,hard?300:sharpness))return 1
     for(let i=0;i<48&&t<end;i++){
       const d=field(x+t*lx,y+t*ly,z+t*lz)
       vis=min(vis,(hard?300:sharpness)*d/t)
