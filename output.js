@@ -78,7 +78,7 @@ function createOutput(){
     engine.classList.remove('busy')
   }
   $('#pauseRender').onclick=$('#exportPause').onclick=pause
-  $('#stopRender').onclick=cancel
+  $('#stopRender').onclick=()=>{lab.hardware.release();cancel()}
   $('#exportCancel').onclick=()=>{cancel();describe()}
   function fail(state,error){
     if(!live(state))return
@@ -152,7 +152,7 @@ function createOutput(){
         state.pass--;progress(state,1,true);state.pass++
         clearTimeout(state.deadline)
         active=null;status.hidden=true;engine.classList.remove('busy')
-        refine.hidden=!s.reduced
+        offerRefinement(s)
         latest=timed?null:s
         library.remember(s,s.region?$('#regionView'):view,filtered===sum?null:develop(s,sum,state.pass))
         return
@@ -177,6 +177,10 @@ function createOutput(){
       }).catch(error=>{
         if(!live(state))return
         console.warn('GPU fallback',error.message)
+        if(policy.windows){
+          $('#device').value='CPU'
+          gpuNotice(error.message+' · Using CPU')
+        }
         lab.hardware.disable(state.backend.name);state.backend=null
         startBand(state)
       })
@@ -294,6 +298,7 @@ function createOutput(){
     if(!job&&!active&&latest!==current&&!current?.cached)request()
   }
   function open(){
+    clearTimeout(refineTimer)
     editor.arm(false)
     if(autoZoom)setAuto(false)
     if(spin.checked){spin.checked=false;request()}

@@ -308,8 +308,79 @@ surface.id='webgl'
 surface.hidden=true
 view.after(surface)
 let gpu,manual=true,driverBlocked=false
+let normalDevice,noticeTimer
+function gpuNotice(message){
+  const el=$('#gpuNotice')
+  clearTimeout(noticeTimer)
+  el.hidden=!message
+  el.textContent=message
+  if(message)noticeTimer=setTimeout(()=>{el.hidden=true},7000)
+}
+function closeNormalGPU(){
+  normalDevice?.close()
+  normalDevice=null
+}
+function failNormalGPU(error){
+  closeNormalGPU()
+  manual=true
+  updateEngine()
+  gpuNotice(error.message+' · Using CPU')
+  request()
+}
+// The old canvas stays visible during compilation. Keep one outstanding
+// strip and only the latest camera request, even during continuous motion.
+function drawWindowsGPU(s){
+  if(normalDevice?.kind!==s.kind||normalDevice.variant!==s.variant){
+    closeNormalGPU()
+    try{normalDevice=graphicsDevice('Normal',s.kind,s.variant)}
+    catch(e){failNormalGPU(e);return}
+    normalDevice.budget=8192
+  }
+  const d=normalDevice
+  d.next=s
+  if(!d.ready)engine.textContent='Testing GPU · Cancel'
+  if(d.busy)return
+  d.busy=true
+  paintGPU(d).catch(e=>{
+    if(normalDevice===d)failNormalGPU(e)
+  }).finally(()=>{d.busy=false})
+}
+async function paintGPU(d){
+  if(!d.ready){
+    const probe={...d.next,w:32,h:24,refH:24}
+    const check=await d.strip(probe,0,24)
+    if(!check.pixels[3])throw Error('WebGL test failed')
+    if(check.software)throw Error('WebGL is using a software driver')
+  }
+  while(d===normalDevice&&d.next){
+    const s=d.next
+    d.next=null
+    const pixels=new Uint8ClampedArray(s.w*s.h*4)
+    const started=performance.now()
+    let y=0
+    while(y<s.h){
+      const rows=Math.min(s.h-y,Math.max(1,Math.floor(d.budget/s.w)))
+      const start=performance.now()
+      const result=await d.strip(s,y,rows)
+      if(d!==normalDevice||current.cpu||output.exporting)return
+      if(current!==s&&(!s.preview||!current.preview||current.key!==s.key))break
+      if(performance.now()-started>8000)throw Error('WebGL frame too slow')
+      pixels.set(result.pixels,4*s.w*y)
+      y+=rows
+      const ms=Math.max(1,performance.now()-start)
+      d.budget=Math.max(2048,Math.min(65536,d.budget*Math.min(1.5,16/ms)))
+      if(!s.preview)engine.textContent='WebGL 2 · '+Math.floor(100*y/s.h)+'%'
+    }
+    if(y!==s.h)continue
+    if(view.width!==s.w)view.width=s.w
+    if(view.height!==s.h)view.height=s.h
+    ctx.putImageData(new ImageData(pixels,s.w),0,0)
+    engine.textContent='WebGL 2 · GPU'
+    if(!s.preview)engine.classList.remove('busy')
+  }
+}
 function init(){
-  if(policy.forcedCPU||gpu)return
+  if(policy.forcedCPU||policy.windows||gpu)return
   try{gpu=createGPU(surface)}catch(e){console.warn('WebGL unavailable',e.message)}
 }
 function updateEngine(){
@@ -337,6 +408,14 @@ if(policy.allows('Auto')){
 updateEngine()
 function renderTile({id,s,start,end,mask,guide}){
   const depth=new Float32Array(s.w*(end-start))
+  if(s.antialias){
+    // A rotated two-point grid softens narrow highlights and stair-stepped
+    // edges. Keep the first sample's depth for subsequent camera motion.
+    const pixels=renderer({...s,offsetX:-.25,offsetY:.25}).tile(start,end,depth)
+    const other=renderer({...s,offsetX:.25,offsetY:-.25}).tile(start,end)
+    for(let i=0;i<pixels.length;i++)pixels[i]=(pixels[i]+other[i]+1)>>1
+    return {id,start,pixels,depth}
+  }
   const render=renderer(s)
   const guides=guide?new Float32Array(depth.length*4):null
   const pixels=s.linear?render.linearTile(start,end,depth,guides,mask):render.tile(start,end,depth)
@@ -368,7 +447,19 @@ const output=createOutput()
 let cpuPixels=policy.windows?8192:16000,gpuPixels=650000,phase=0
 let localOnly=false,previewRate=100
 const refine=$('#refine')
+let refineTimer
+function offerRefinement(s){
+  clearTimeout(refineTimer)
+  refine.hidden=!s.reduced
+  refine.textContent='Full detail'
+  if(!s.reduced||localOnly||s.battery)return
+  // A brief idle period avoids tracing a full frame between slider edits.
+  refineTimer=setTimeout(()=>{
+    if(current===s&&!frame&&!job&&!output.active&&!moving()&&!document.hidden&&!$('dialog[open]'))refine.click()
+  },750)
+}
 refine.onclick=()=>{
+  clearTimeout(refineTimer)
   if(job?.s.fullDetail){
     job=null
     current.reduced=true
@@ -516,8 +607,7 @@ function finish(ready){
     else{
       engine.classList.remove('busy')
       engine.textContent=cpuLabel(s.load)
-      refine.hidden=!s.reduced
-      refine.textContent='Full detail'
+      offerRefinement(s)
     }
   }
 }
@@ -598,19 +688,23 @@ function tick(now){
 }
 function draw(preview,intermediate=false,fullDetail=false){
   const s=scene(),w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
-  const previewGL=s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)&&!policy.windows)
-  const useGPU=gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:(preview&&previewGL&&!s.hdrId&&!s.imperfection&&!s.anisotropy&&!s.film&&s.reflectPower===1&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
-  const full=Math.min(devicePixelRatio,Math.sqrt((useGPU?3500000:1600000)/(w*h)))
+  const previewGL=!policy.windows&&(s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)))
+  const windowsGPU=policy.windows&&!policy.forcedCPU&&!studio&&!manual&&zoom<800
+  const useGPU=windowsGPU||gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:(preview&&previewGL&&!s.hdrId&&!s.imperfection&&!s.anisotropy&&!s.film&&s.reflectPower===1&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
+  const full=Math.min(devicePixelRatio,Math.sqrt((useGPU&&!windowsGPU?3500000:1600000)/(w*h)))
   const adaptive=policy.windows&&!useGPU&&!fullDetail&&(!studio||
     (!s.level&&!lab.region&&(s.engineMode==='Auto'||s.engineMode==='CPU')))
   const settled=adaptive?interactiveBudget(previewRate,studio):Infinity
-  const budget=preview?(useGPU?gpuPixels:cpuPixels)*(s.load||1):intermediate?150000:settled
+  const budget=preview?(windowsGPU?Math.min(160000,(normalDevice?.budget||8192)*4):useGPU?gpuPixels:cpuPixels)*(s.load||1):intermediate?150000:settled
   const pixels=preview?2**(Math.round(Math.log2(budget)*2)/2):budget
   const ratio=Math.min(full,Math.sqrt(pixels/(w*h)))
   // The geometry threshold and all lighting distances depend on final resolution only.
   Object.assign(s,{w:Math.max(1,Math.round(w*ratio)),h:Math.max(1,Math.round(h*ratio)),
     refW:Math.max(1,Math.round(w*full)),refH:Math.max(1,Math.round(h*full)),
     preview,intermediate,fullDetail,reduced:!preview&&!intermediate&&ratio<full,cpu:!useGPU,offsetX:0,offsetY:0})
+  if(policy.windows&&!studio&&!useGPU&&!preview&&!intermediate&&!s.reduced&&!localOnly){
+    s.antialias=true
+  }
   if(studio&&(preview||intermediate)){
     s.level=0;s.bounces=0;s.samples=1;s.bloom=0
   }
@@ -618,11 +712,12 @@ function draw(preview,intermediate=false,fullDetail=false){
   current=s
   const value=(zoom<100?zoom.toFixed(2):Math.round(zoom).toLocaleString('en-US'))+'×'
   if($('#factor').value!==value)$('#factor').value=value
-  const label=useGPU?(gpu.software?'WebGL 2 · Software':'WebGL 2 · GPU'):cpuLabel(s.load)
+  const label=useGPU?(gpu?.software?'WebGL 2 · Software':'WebGL 2 · GPU'):cpuLabel(s.load)
   if(engine.textContent!==label)engine.textContent=label
   engine.classList.add('busy')
   if(useGPU){
     job=null
+    if(windowsGPU){drawWindowsGPU(s);return}
     try{gpu(s)}catch(e){
       console.warn('WebGL draw failed',e.message)
       blockDriver()
@@ -656,6 +751,7 @@ function draw(preview,intermediate=false,fullDetail=false){
 }
 function request(keepOpening=false){
   if(output.exporting)return
+  clearTimeout(refineTimer)
   if(keepOpening!==true)opening=null
   output.cancel()
   refine.hidden=true
@@ -666,6 +762,8 @@ function request(keepOpening=false){
 }
 document.addEventListener('visibilitychange',()=>{lastTick=0})
 function setStudio(enabled){
+  if(enabled)closeNormalGPU()
+  else lab.hardware.release()
   studio=enabled
   updateEngine()
   editor.mode(studio)
@@ -680,6 +778,15 @@ on('normal',()=>setStudio(false))
 on('studio',()=>setStudio(true))
 engine.onclick=()=>{
   if(studio){$('#renderButton').click();return}
+  if(policy.windows){
+    if(policy.forcedCPU)return
+    manual=!manual
+    closeNormalGPU()
+    gpuNotice('')
+    updateEngine()
+    request()
+    return
+  }
   if(manual){
     driverBlocked=false
     init()

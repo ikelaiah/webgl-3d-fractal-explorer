@@ -111,6 +111,7 @@ function createLab(){
   for(const id of ['adaptive','battery','flaw','showHDR'])$('#'+id).onchange=request
   device.onchange=()=>{
     hardware.retry()
+    gpuNotice('')
     if(policy.allows(device.value)){
       driverBlocked=false
       if(device.value==='WebGL 2'||device.value==='Auto')init()

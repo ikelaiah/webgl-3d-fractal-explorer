@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Forma — 3D Fractal Explorer</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=quickstart1">
+<link rel="stylesheet" href="style.css?v=gpufix1">
 <header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
 <button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
 </div><nav>
@@ -101,6 +101,7 @@
 <option value="30">2× / 30s</option><option value="16">2× / 16s</option><option value="8">2× / 8s</option><option value="4" selected>2× / 4s</option><option value="2">2× / 2s</option><option value="1">2× / 1s</option>
 </select><button data-icon="reset" title="Reset view"></button></div>
 <button id="refine" hidden>Full detail</button>
+<div id="gpuNotice" role="status" hidden></div>
 <button id="engine" title="Change renderer"></button>
 <div id="hint">Drag to orbit <em>·</em> Scroll to zoom <em>·</em> Double-click to focus</div>
 </main>
@@ -111,7 +112,7 @@
 <p>Double-click a surface to center it and zoom in. Use + and − to zoom, R to reset the camera, and H to toggle controls.</p>
 <p>Press Z or click Auto-zoom to travel toward the center. Choose how many seconds each doubling takes. Scroll, pinch or press Z again to stop. Auto-rotate can run at the same time.</p>
 <p>Choose a variation to change the fractal formula. Twist turns the geometry around its vertical axis in degrees per world unit. Double-click the twist slider to straighten it.</p>
-<p>Windows starts with a cached Mandelbulb and renders on the CPU as you interact. Choose Full detail to refine a reduced preview. Click the renderer indicator in Normal mode to try WebGL 2. Deep zoom uses double precision on the CPU. Open Render to choose a progressive engine, set a noise limit, or select a region. The library icon saves scenes and compares renders. Set the sample count and depth of field under Camera. Save image opens PNG export options.</p></dialog>
+<p>Windows starts with a cached Mandelbulb and renders on the CPU as you interact. A reduced preview sharpens after you stop moving. Full detail starts refinement immediately. Click the renderer indicator in Normal mode to test WebGL 2. Click again to cancel the test or return to CPU. Deep zoom uses double precision on the CPU. Open Render to choose a progressive engine, set a noise limit, or select a region. The library icon saves scenes and compares renders. Set the sample count and depth of field under Camera. Save image opens PNG export options.</p></dialog>
 <dialog id="exportPanel"><form method="dialog"><button data-icon="close" title="Close export"></button></form>
 <h1>Export</h1>
 <label class="line variation">Format<select id="format"><option>PNG</option><option>PNG 16-bit</option><option>Radiance HDR</option><option>Render passes</option><option>Turntable APNG</option><option>Material batch</option></select></label>
@@ -159,6 +160,6 @@
 <div id="split"><img id="after" alt="After"><img id="before" alt="Before"><i></i></div>
 <input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
 </dialog>
-<script src="formats.js"></script><script src="sampling.js"></script><script src="lab.js"></script><script src="library.js"></script>
-<script src="studio.js"></script><script src="controls.js"></script><script src="output.js?v=quickstart1"></script><script src="render.js"></script><script src="gpu.js"></script><script src="motion.js?v=quickstart1"></script><script src="kernel.js"></script><script src="accelerate.js?v=quickstart1"></script><script src="catalog.js?v=quickstart1"></script><script src="app.js?v=quickstart1"></script>
+<script src="formats.js"></script><script src="sampling.js"></script><script src="lab.js?v=gpufix1"></script><script src="library.js"></script>
+<script src="studio.js"></script><script src="controls.js"></script><script src="output.js?v=gpufix1"></script><script src="render.js"></script><script src="gpu.js?v=gpufix1"></script><script src="motion.js?v=gpufix1"></script><script src="kernel.js"></script><script src="accelerate.js?v=gpufix1"></script><script src="graphics.js?v=gpufix1"></script><script src="catalog.js?v=gpufix1"></script><script src="app.js?v=gpufix1"></script>
 </html>

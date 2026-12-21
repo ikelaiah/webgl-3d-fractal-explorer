@@ -72,11 +72,23 @@ async function createCompute(adapter){
 }
 
 function hardwareScheduler(){
-  let compute,attempt,serial=Promise.resolve(),brokenGL=false
+  let compute,attempt,serial=Promise.resolve(),brokenGL=false,isolated
+  function release(){
+    isolated?.close()
+    isolated=null
+  }
   async function choose(s){
     const mode=s.engineMode
     if(driverBlocked||!s.studio||!policy.allows(mode)||s.magnification>=800||s.distance<.005||s.pedestal!=='None'||s.floorMaterial!=='Seamless'||
       s.hdrId||s.layer||s.imperfection||s.anisotropy||s.properties[3]>.01||s.fog||s.film||s.reflectPower!==1)return null
+    if(policy.windows){
+      if(!isolated||isolated.closed||isolated.mode!==mode||isolated.kind!==s.kind||isolated.variant!==s.variant){
+        release()
+        try{isolated=graphicsDevice(mode,s.kind,s.variant)}
+        catch(e){gpuNotice(e.message+' · Using CPU');return null}
+      }
+      return {name:mode,sample:isolated.sample}
+    }
     if(mode!=='WebGL 2'&&navigator.gpu&&!(mode==='Auto'&&gpu?.software)){
       if(!attempt)attempt=(async()=>{
         const adapter=await navigator.gpu.requestAdapter({powerPreference:s.battery?'low-power':'high-performance'})
@@ -93,7 +105,7 @@ function hardwareScheduler(){
   async function run(state,s,from,to,mask,alive,update){
     const backend=state.backend
     const pixels=new Float32Array((to-from)*s.w*4),guides=new Float32Array(pixels.length)
-    let budget=backend.name==='WebGPU'?32768:8192
+    let budget=policy.windows?4096:backend.name==='WebGPU'?32768:8192
     for(let y=from;y<to;){
       if(!alive())return
       if(state.paused){await new Promise(r=>setTimeout(r,60));continue}
@@ -103,7 +115,7 @@ function hardwareScheduler(){
         const t=performance.now()
         const [rgb,g]=await backend.sample(s,y,rows,mask?.subarray(offset,next))
         pixels.set(rgb,offset*4);guides.set(g,offset*4)
-        budget=Math.min(131072,Math.max(4096,budget*Math.min(1.5,22/Math.max(1,performance.now()-t))))
+        budget=Math.min(policy.windows?32768:131072,Math.max(4096,budget*Math.min(1.5,22/Math.max(1,performance.now()-t))))
         if(s.load<1||backend.name==='WebGL 2')await new Promise(resolve=>setTimeout(resolve,s.load<1?12:0))
       }
       y+=rows
@@ -111,12 +123,13 @@ function hardwareScheduler(){
     }
     return {pixels,guides}
   }
-  return {choose,submit(...args){
+  return {choose,release,submit(...args){
     const task=serial.then(()=>run(...args))
     serial=task.catch(()=>{})
     return task
   },disable(name){
+    if(policy.windows){release();return}
     if(name==='WebGPU'){compute?.destroy();compute=null}
     else brokenGL=true
-  },retry(){if(!compute)attempt=null;brokenGL=false}}
+  },retry(){release();if(!compute)attempt=null;brokenGL=false}}
 }

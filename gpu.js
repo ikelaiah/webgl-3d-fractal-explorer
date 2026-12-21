@@ -23,6 +23,7 @@ const studioShader=`precision highp float;
     vec3 a=p;
     float d=1.,r=0.;
     trap=2.;
+    // @shapes 8
     if(kind==8){
       float radius2=variant==1?1.:4./3.;
       float unit=variant==1?1.38:1.12;
@@ -47,6 +48,7 @@ const studioShader=`precision highp float;
       float dist=variant==2?length(vec2(shell,tube-.31))-.12:max(abs(shell)-.18,.27-tube);
       return max(bound,dist/d);
     }
+    // @shapes 10
     if(kind==10&&variant!=2){
       a/=1.26;d=1./1.26;
       for(int i=0;i<iterations;i++){
@@ -64,6 +66,7 @@ const studioShader=`precision highp float;
       }
       return (length(a)-1.)/d;
     }
+    // @shapes 9 10 13
     if(kind==9||kind==10||kind==13){
       float large=variant==1?.38:variant==2?.439:sqrt(2.)-1.;
       float gap=1.-2.*large;
@@ -103,6 +106,7 @@ const studioShader=`precision highp float;
       if(kind==13)return (a.x+a.y+a.z-1.)*.577350269/d;
       return (max(max(a.x,a.y),a.z)-1.)/d;
     }
+    // @shapes 11
     if(kind==11){
       const float phi=1.618033989;
       float k=variant==1?3.618033989:3.12;
@@ -127,6 +131,7 @@ const studioShader=`precision highp float;
       vec3 faces=phi*a+a.yzx;
       return (max(max(faces.x,faces.y),faces.z)-phi-1.)*.525731112/d;
     }
+    // @shapes 12
     if(kind==12){
       float unit=variant==1?1.1:variant==2?1.25:1.08;
       vec4 seed=vec4(p*unit,0.);
@@ -149,6 +154,7 @@ const studioShader=`precision highp float;
       }
       return r>1.?.5*r*log(r)/(d*unit):0.;
     }
+    // @shapes 14
     if(kind==14){
       float factor=variant==1?-1.68:variant==2?-1.65:-1.5;
       float unit=variant==1?2.06:2.17;
@@ -167,6 +173,7 @@ const studioShader=`precision highp float;
       }
       return length(a)/(d*unit);
     }
+    // @shapes 7
     if(kind==7){
       vec3 seed=p*boxSettings.y;
       a=seed;
@@ -181,6 +188,7 @@ const studioShader=`precision highp float;
       }
       return length(a)/(d*boxSettings.y);
     }
+    // @shapes 6
     if(kind==6){
       float bound=length(p)-1.35;
       if(bound>.25)return bound;
@@ -200,6 +208,7 @@ const studioShader=`precision highp float;
       }
       return nearest*1.35;
     }
+    // @shapes 4
     if(kind==4){
       float u=0.;
       for(int i=0;i<iterations;i++){
@@ -212,6 +221,7 @@ const studioShader=`precision highp float;
       }
       return r<=1.?0.:.5*log(r)*r/max(d,1e-15);
     }
+    // @shapes 5
     if(kind==5){
       float bound=length(p)-1.22;
       if(bound>.02)return bound;
@@ -226,6 +236,7 @@ const studioShader=`precision highp float;
       }
       return max(bound,.25*abs(a.z)/d);
     }
+    // @shapes 0
     if(kind==0){
       for(int i=0;i<iterations;i++){
         r=length(a);
@@ -255,6 +266,7 @@ const studioShader=`precision highp float;
       }
       return max(0.,.5*log(r)*r/d);
     }
+    // @shapes 1 2 3
     for(int i=0;i<iterations;i++){
       if(dot(a,a)>16.)break;
       if(variant==1)a.xy=mat2(.8,.6,-.6,.8)*a.xy;
@@ -280,6 +292,7 @@ const studioShader=`precision highp float;
       trap=min(trap,abs(a.y)+.35*abs(a.z));
     }
     return (kind==1?max(max(abs(a.x),abs(a.y)),abs(a.z))-.75:length(a)-1.37)/d;
+    // @endShapes
   }
   float field(vec3 p){
     if(twist==0.)return raw(p);
@@ -307,6 +320,7 @@ const studioShader=`precision highp float;
     }
     return smoothstep(0.,1.,vis);
   }
+  // @studio
   // Real-time approximation of the worker's linear-light Studio pass.
   uniform vec3 ambientRGB,lightSize,balance;
   uniform vec4 panels[7];
@@ -429,6 +443,7 @@ const studioShader=`precision highp float;
     }
     return result;
   }
+  // @endStudio
   float environment(vec3 r){
     float horizon=.04+.65*max(0.,r.y)+.3*max(0.,-r.y);
     float strip=max(0.,1.-abs(r.x+.68)*5.)*max(0.,1.-abs(r.y-.18))*max(0.,r.z);
@@ -451,7 +466,9 @@ const studioShader=`precision highp float;
     float f=clamp(q*2.45+.24*sin(dot(p,vec3(5,8,3)))+.15,0.,2.);
     vec3 base=mix(mix(p0,p1,min(f,1.)),p2,max(0.,f-1.))/255.;
     vec3 diffuse,glossy;
+    // @studio
     if(studio==1)return pbr(p,n,rd,e,facing,max(.08,1.-ao*.19*occlusion),base);
+    // @endStudio
     {
       vec3 L=vec3(0.,.72,0.)-.44*rd-.55*right;
       float diff=max(0.,dot(n,L));
@@ -572,7 +589,46 @@ const studioShader=`precision highp float;
   }
   `
 
-function createGPU(canvas) {
+// Remove unrelated distance fields before ANGLE translates and inlines GLSL.
+function shapeShader(kind,studio,variant=0){
+  const lines=[]
+  let include=true
+  for(const line of studioShader.split('\n')){
+    const tag=line.trim()
+    if(tag.startsWith('// @shapes '))include=tag.split(' ').slice(2).includes(String(kind))
+    else if(tag==='// @endShapes'){
+      include=true
+      if(![1,2,3].includes(kind))lines.push('    return 1e10;')
+    }else if(tag==='// @studio')include=studio
+    else if(tag==='// @endStudio')include=true
+    else if(!studio&&tag==='void main(){')break
+    else if(include)lines.push(line)
+  }
+  // Normal mode reads top-down strips from the 8-bit framebuffer.
+  if(!studio)lines.push(`
+    void main(){
+      vec2 pixel=vec2(gl_FragCoord.x,frame.y-gl_FragCoord.y-strip);
+      vec2 uv=(pixel-.5*frame.xy)/frame.y;
+      uv.y-=lift;
+      vec3 rd=normalize(forward+scale*(uv.x*right+uv.y*up));
+      float t=0.,clearance=1.;
+      for(int i=0;i<180&&t<=8.;i++){
+        vec3 p=eye+t*rd;
+        float e=max(.00000022,(t+.015*camDistance)*.46*scale/refH);
+        float dist=field(p);
+        if(dist<e){color=vec4(shade(p,rd,e,i,trap),1.);return;}
+        if(material==MAT_NEON)clearance=min(clearance,dist);
+        t+=dist*.85;
+      }
+      vec3 bg=vec3(4,7,12)+vec3(9,17,21)/(1.+9.*dot(uv,uv));
+      if(material==MAT_NEON)bg+=.55*exp(-clearance*16.)*p1;
+      color=vec4(bg/255.,1.);
+    }`)
+  return lines.join('\n').replace('uniform int studio,variant,kind,iterations,ballCount;',
+    'const int kind='+kind+',studio='+(studio?1:0)+',variant='+variant+'; uniform int iterations,ballCount;')
+}
+
+function createGPU(canvas,source=studioShader,normalOnly=false) {
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})
   if(!gl)return
   const program=gl.createProgram()
@@ -582,11 +638,12 @@ function createGPU(canvas) {
     gl.compileShader(sh)
     if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh))
     gl.attachShader(program,sh)
+    gl.deleteShader(sh)
   }
   shader(gl.VERTEX_SHADER,`void main(){
     gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
   }`)
-  shader(gl.FRAGMENT_SHADER,studioShader)
+  shader(gl.FRAGMENT_SHADER,source)
   gl.linkProgram(program)
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
   gl.useProgram(program)
@@ -606,8 +663,19 @@ function createGPU(canvas) {
   }
   const info=gl.getExtension('WEBGL_debug_renderer_info')
   draw.device=info?gl.getParameter(info.UNMASKED_RENDERER_WEBGL):"GPU"
-  draw.software=!!info&&/swiftshader|llvmpipe|softpipe|software rasterizer/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
-  if(gl.getExtension('EXT_color_buffer_float')){
+  draw.software=!!info&&/swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render driver/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+  if(normalOnly){
+    draw.strip=(s,from,rows)=>{
+      if(canvas.width!==s.w)canvas.width=s.w
+      if(canvas.height<rows)canvas.height=rows
+      gl.viewport(0,0,s.w,rows)
+      draw({...s,strip:from},true)
+      const pixels=new Uint8Array(s.w*rows*4)
+      gl.readPixels(0,0,s.w,rows,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+      if(gl.isContextLost()||gl.getError())throw Error('WebGL readback failed')
+      return pixels
+    }
+  }else if(gl.getExtension('EXT_color_buffer_float')){
     const maskTexture=gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D,maskTexture)
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
