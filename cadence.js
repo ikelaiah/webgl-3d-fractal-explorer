@@ -21,7 +21,7 @@ function cadenceSettings(){
   }
   function show(){
     const options=settings()
-    $('#cadence').hidden=!policy.windows||$('#device').value!=='WebGL 2'||policy.forcedCPU
+    $('#cadence').hidden=!policy.windows||policy.resolve($('#device').value)!=='WebGL 2'
     $('#reproject').disabled=options.native
     for(const el of controls.slice(3))el.disabled=!options.reproject
     $('#cadenceNote').textContent=options.native?

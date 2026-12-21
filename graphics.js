@@ -25,15 +25,16 @@ function graphicsThread(){
           device=await createCompute(adapter,source)
         }else{
           const canvas=new OffscreenCanvas(1,1)
-          const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})
-          if(!gl)throw Error('WebGL 2 unavailable')
+          const context=webGLContext(canvas,true)
+          if(!context)throw Error('Hardware WebGL 2 unavailable')
+          const {gl}=context
           const pixel=new Uint8Array(4)
           gl.clearColor(0,1,0,1)
           gl.clear(gl.COLOR_BUFFER_BIT)
           gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
           if(pixel[1]!==255||gl.getError())throw Error('WebGL device test failed')
           postMessage({stage:'shader compilation'})
-          device=createGPU(canvas,source,mode==='Normal')
+          device=createGPU(canvas,source,mode==='Normal',context)
           if(!device)throw Error('WebGL 2 unavailable')
         }
         postMessage({stage:'test render',device:device.device})
@@ -83,7 +84,7 @@ function graphicsThread(){
         }
       }else if(mode==='Normal'){
         const pixels=device.strip(s,from,rows)
-        postMessage({pixels,software:device.software},[pixels.buffer])
+        postMessage({pixels},[pixels.buffer])
       }else{
         const [pixels,guide]=await device.sample(s,from,rows,mask)
         postMessage({pixels,guide},guide?[pixels.buffer,guide.buffer]:[pixels.buffer])
@@ -102,7 +103,7 @@ function graphicsSource(mode,kind,variant){
     functions.push(createCompute,previewTransform,computePresentation)
   }else{
     data.source=shapeShader(kind,mode!=='Normal',variant)
-    functions.push(createGPU)
+    functions.push(webGLContext,createGPU)
     if(mode!=='Normal')functions.push(previewTransform,glPresentation,glStripDone,realtimeGL)
   }
   return new Blob(['const {',Object.keys(data).join(','),'}=',JSON.stringify(data),';\n',

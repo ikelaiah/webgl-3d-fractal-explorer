@@ -20,8 +20,12 @@ def exercise(browser, url):
         Object.defineProperty(navigator,'userAgentData',{value:{platform:'Windows'}})
         Object.defineProperty(navigator,'hardwareConcurrency',{value:8})
     """)
-    page.goto(url)
+    page.goto(url+'?renderer=cpu')
     page.wait_for_function('()=>current?.cached')
+    assert page.evaluate("manual&&engine.disabled&&!normalDevice&&$('#device').disabled")
+    page.goto(url)
+    page.wait_for_function("()=>current?.cached&&engine.textContent==='CPU · Ready'")
+    assert page.evaluate("manual&&!normalDevice&&$('#gpuNotice').textContent.includes('Hardware WebGL 2 unavailable')")
     page.evaluate("""()=>{
         window.projected=0
         const paint=ctx.putImageData.bind(ctx)
@@ -45,14 +49,48 @@ def exercise(browser, url):
     page.evaluate('()=>{spin.checked=false;magnify(1.25);orbit(.14,.04)}')
     settle()
     assert page.evaluate("zoom===1.25&&view.width===current.refW&&view.height===current.refH")
-    print('Windows Auto motion and refinement passed')
+    assert page.evaluate("$('#device').value==='CPU'&&$('#cadence').hidden")
+    print('Windows forced CPU and automatic software fallback passed')
 
-    # Use the real isolated WebGL path. Also exercise the optional bitmap
-    # fallback by simulating a browser without bitmaprenderer support.
+    # SwiftShader exercises the real shaders and worker protocol. Simulate
+    # hardware identification only in these test workers, never in the app.
+    page.add_init_script("""
+      const createURL=URL.createObjectURL.bind(URL)
+      URL.createObjectURL=blob=>{
+        if(blob.type==='text/javascript')blob=new Blob([`
+          const getContext=OffscreenCanvas.prototype.getContext
+          OffscreenCanvas.prototype.getContext=function(type,options){
+            if(type!=='webgl2')return getContext.call(this,type,options)
+            const gl=getContext.call(this,type,{...options,failIfMajorPerformanceCaveat:false})
+            const get=gl.getParameter.bind(gl)
+            const info=gl.getExtension('WEBGL_debug_renderer_info')
+            gl.getParameter=p=>p===info?.UNMASKED_RENDERER_WEBGL?'ANGLE (Intel, Intel UHD Graphics, Direct3D11)':get(p)
+            return gl
+          }
+        `,blob],{type:blob.type})
+        return createURL(blob)
+      }
+    """)
+    page.reload()
+    page.wait_for_function("()=>current?.cached&&engine.textContent==='WebGL 2 · Ready'")
+    assert page.evaluate('!manual&&normalDevice.ready')
+    page.evaluate('()=>orbit(.1,.02)')
+    page.wait_for_function("""()=>!current.cached&&!current.preview&&!current.intermediate&&
+      !current.cpu&&!frame&&!engine.classList.contains('busy')""")
+    assert page.evaluate("engine.textContent==='WebGL 2 · GPU'")
+    page.locator('#engine').click()
+    page.wait_for_function('()=>manual&&current.cpu&&!normalDevice')
+    page.evaluate('()=>setStudio(true)')
+    assert page.evaluate("$('#device').value==='Auto'&&!$('#cadence').hidden")
+    print('Windows WebGL 2 default and manual Normal CPU override passed')
+
+    # Auto and explicit WebGL both keep the isolated presentation path.
     for available in (True, False):
         page.evaluate("""available=>{
-          if(!available)bitmapContext=null
-          $('#device').value='WebGL 2';$('#device').onchange()
+          if(!available){
+            bitmapContext=null
+            $('#device').value='WebGL 2';$('#device').onchange()
+          }
           spin.checked=true;request()
         }""", available)
         if available:

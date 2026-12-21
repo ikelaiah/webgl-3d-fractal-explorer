@@ -329,7 +329,7 @@ function failNormalGPU(error){
   manual=true
   updateEngine()
   gpuNotice(error.message+' · Using CPU')
-  request()
+  request(!!opening)
 }
 // The old canvas stays visible during compilation. Keep one outstanding
 // strip and only the latest camera request, even during continuous motion.
@@ -354,11 +354,16 @@ async function paintGPU(d){
     const probe={...d.next,w:32,h:24,refH:24}
     const check=await d.strip(probe,0,24)
     if(!check.pixels[3])throw Error('WebGL test failed')
-    if(check.software)throw Error('WebGL is using a software driver')
   }
   while(d===normalDevice&&d.next){
     const s=d.next
     d.next=null
+    // Keep the opening image until the first interaction. If input arrived
+    // during the probe, d.next already contained the new camera instead.
+    if(s.cached){
+      engine.textContent='WebGL 2 · Ready'
+      return
+    }
     const pixels=new Uint8ClampedArray(s.w*s.h*4)
     const started=performance.now()
     let y=0
@@ -463,6 +468,7 @@ async function drawStudioGPU(next,session){
         studioQueued=null
         lab.hardware.disable(s.engineMode)
         $('#device').value='CPU'
+        lab.cadence.show()
         gpuNotice(error.message+' · Using CPU')
         request()
       }
@@ -491,7 +497,8 @@ surface.addEventListener('webglcontextlost',e=>{
   e.preventDefault()
   blockDriver()
 })
-if(policy.allows('Auto')){
+if(policy.windows)manual=policy.forcedCPU
+else if(policy.allows('Auto')){
   init()
   manual=!gpu||gpu.software
 }
@@ -756,7 +763,8 @@ function moving(){
   return autoZoom||spin.checked||targetYaw!==yaw||targetPitch!==pitch||targetZoom!==zoom
 }
 function adaptiveStudio(s){
-  return s.studio&&!$('#quality').selectedIndex&&!lab.region&&(s.engineMode==='Auto'||s.engineMode==='CPU')
+  return s.studio&&!$('#quality').selectedIndex&&!lab.region&&
+    (s.engineMode==='CPU'||s.engineMode==='Auto'&&!lab.hardware.supports(s))
 }
 function rest(){
   clearTimeout(timer)
@@ -800,7 +808,8 @@ function paintOpening(){
   ctx.fillRect(0,0,view.width,view.height)
   ctx.drawImage(opening,x-size/2,y-size/2,size,size)
   refine.hidden=false
-  engine.textContent='CPU · Ready'
+  if(manual)engine.textContent='CPU · Ready'
+  else drawWindowsGPU(current)
   engine.classList.remove('busy')
   $('#factor').value='1.00×'
 }
@@ -862,7 +871,8 @@ function draw(preview,intermediate=false,fullDetail=false,now=performance.now())
   if(policy.windows&&!studio&&!useGPU&&!preview&&!intermediate&&!s.reduced&&!localOnly){
     s.antialias=true
   }
-  const options=studioGPU&&s.engineMode==='WebGL 2'&&preview&&moving()?lab.cadence.settings():null
+  const studioEngine=studioGPU&&policy.resolve(s.engineMode)
+  const options=studioEngine==='WebGL 2'&&preview&&moving()?lab.cadence.settings():null
   if(!options)cadence.reset()
   else if(options.native){s.w=s.refW;s.h=s.refH}
   else if(s.ortho)options.reproject=options.temporal=options.cache=options.predict=false
@@ -873,7 +883,7 @@ function draw(preview,intermediate=false,fullDetail=false,now=performance.now())
   current=s
   const value=(zoom<100?zoom.toFixed(2):Math.round(zoom).toLocaleString('en-US'))+'×'
   if($('#factor').value!==value)$('#factor').value=value
-  const label=studioGPU?s.engineMode+' · GPU':useGPU?(gpu?.software?'WebGL 2 · Software':'WebGL 2 · GPU'):cpuLabel(s.load)
+  const label=studioGPU?studioEngine+' · GPU':useGPU?(gpu?.software?'WebGL 2 · Software':'WebGL 2 · GPU'):cpuLabel(s.load)
   if(!(preview&&job?.grid&&!useGPU)&&engine.textContent!==label)engine.textContent=label
   engine.classList.add('busy')
   if(useGPU){

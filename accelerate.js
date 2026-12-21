@@ -4,10 +4,11 @@ function rendererPolicy(nav,search){
   const forcedCPU=new URLSearchParams(search).get('renderer')==='cpu'
   const windows=/^Win/i.test(nav.userAgentData?.platform||'')||
     /^Win/i.test(nav.platform||'')||/Windows NT/i.test(nav.userAgent||'')
-  return {forcedCPU,windows,allows(mode){
-    if(forcedCPU||mode==='CPU')return false
-    return !windows||mode==='WebGL 2'||mode==='WebGPU'
-  }}
+  function resolve(mode){
+    if(forcedCPU)return 'CPU'
+    return windows&&mode==='Auto'?'WebGL 2':mode
+  }
+  return {forcedCPU,windows,resolve,allows:mode=>resolve(mode)!=='CPU'}
 }
 
 function workerCount(cores,choice,load=1){
@@ -144,8 +145,8 @@ function hardwareScheduler(){
       s.hdrId||s.layer||s.imperfection||s.anisotropy||s.properties[3]>.01||s.fog||s.film||s.reflectPower!==1)
   }
   async function choose(s){
-    const mode=s.engineMode
     if(!supports(s))return null
+    const mode=policy.windows?policy.resolve(s.engineMode):s.engineMode
     if(policy.windows){
       if(!isolated||isolated.closed||isolated.mode!==mode||isolated.kind!==s.kind||(mode!=='WebGPU'&&isolated.variant!==s.variant)){
         release(true)

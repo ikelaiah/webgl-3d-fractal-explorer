@@ -236,6 +236,7 @@ function createOutput(){
         console.warn('GPU fallback',error.message)
         if(policy.windows){
           $('#device').value='CPU'
+          lab.cadence.show()
           gpuNotice(error.message+' · Using CPU')
         }
         lab.hardware.disable(state.backend.name);state.backend=null

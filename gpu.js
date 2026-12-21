@@ -653,9 +653,22 @@ function shapeShader(kind,studio,variant=0,topDown=true){
     'const int kind='+kind+',studio='+(studio?1:0)+',variant='+variant+'; uniform int iterations,ballCount;')
 }
 
-function createGPU(canvas,source,normalOnly=false) {
-  const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})
+// Check the adapter before compiling a fractal. The browser can expose
+// a functional WebGL 2 context backed entirely by the CPU (Windows WARP).
+function webGLContext(canvas,hardwareOnly=false){
+  const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true,
+    failIfMajorPerformanceCaveat:hardwareOnly})
   if(!gl)return
+  const info=gl.getExtension('WEBGL_debug_renderer_info')
+  const device=(info&&gl.getParameter(info.UNMASKED_RENDERER_WEBGL))||gl.getParameter(gl.RENDERER)||'GPU'
+  const software=/swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render driver|\bwarp\b|d3d11[_-]warp|swangle/i.test(device)
+  if(hardwareOnly&&software)return
+  return {gl,device,software}
+}
+
+function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) {
+  if(!context)return
+  const {gl}=context
   let program,activeKey
   const uniforms=new Map()
   const programs=source?null:shaderCache(3,p=>gl.deleteProgram(p))
@@ -703,9 +716,8 @@ function createGPU(canvas,source,normalOnly=false) {
     configureShader(s,gl,loc)
     gl.drawArrays(gl.TRIANGLES,0,3)
   }
-  const info=gl.getExtension('WEBGL_debug_renderer_info')
-  draw.device=info?gl.getParameter(info.UNMASKED_RENDERER_WEBGL):"GPU"
-  draw.software=!!info&&/swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render driver/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+  draw.device=context.device
+  draw.software=context.software
   if(normalOnly){
     draw.strip=(s,from,rows)=>{
       if(canvas.width!==s.w)canvas.width=s.w

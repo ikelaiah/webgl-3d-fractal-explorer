@@ -148,7 +148,7 @@ function createLab(){
     $('#renderTitle').textContent=studio?'Render settings':'Performance settings'
     workerInfo()
     $('#devicePolicy').textContent=policy.forcedCPU?'CPU locked by ?renderer=cpu. Remove it from the address and reload to enable other engines.':
-      policy.windows?'Auto uses CPU on Windows for compatibility. Choose a GPU engine to try hardware acceleration.':''
+      policy.windows?'Auto tries hardware WebGL 2 on Windows and falls back to CPU if unavailable.':''
     if(!policy.windows&&!policy.forcedCPU&&!$('#deviceNote').textContent)$('#deviceNote').textContent='Auto tries WebGPU, WebGL 2, then CPU. Software drivers use CPU workers.'
   }
   for(const id of ['adaptive','battery','flaw','showHDR'])$('#'+id).onchange=request

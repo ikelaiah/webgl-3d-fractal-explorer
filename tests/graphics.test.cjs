@@ -165,3 +165,33 @@ test('Late WebGPU compilation cannot replace the active shape',async()=>{
   assert.deepEqual(destroyed,[0])
   assert.equal((await choose(7)).sample(),7)
 })
+
+test('Windows workers reject software or missing WebGL before shader compilation',async()=>{
+  for(const mode of ['Normal','WebGL 2']){
+    for(const renderer of [null,'ANGLE (Microsoft, Microsoft Basic Render Driver, Direct3D11)',
+        'ANGLE_D3D11_WARP','SwiftShader Device (Subzero)','llvmpipe','softpipe']){
+      const messages=[],requests=[]
+      class OffscreenCanvas{
+        getContext(type,options){
+          requests.push([type,options.failIfMajorPerformanceCaveat])
+          return renderer&&{getExtension:()=>({UNMASKED_RENDERER_WEBGL:1}),getParameter:()=>renderer}
+        }
+      }
+      const worker=vm.createContext({mode,OffscreenCanvas,materials:render.materials,postMessage:data=>messages.push(data)})
+      vm.runInContext(code('gpu')+'\n'+code('graphics')+'\ngraphicsThread()',worker)
+      await worker.onmessage({data:{s:{},from:0,rows:1}})
+      assert.deepEqual(requests,[['webgl2',true]])
+      assert.deepEqual(messages.map(m=>m.stage||m.error),['device setup','Hardware WebGL 2 unavailable'])
+    }
+  }
+})
+
+test('Hardware WebGL accepts both laptop GPUs and can use the masked renderer',()=>{
+  const context=vm.runInNewContext(code('gpu')+'\nwebGLContext',{materials:render.materials})
+  for(const device of ['ANGLE (Intel, Intel(R) UHD Graphics, Direct3D11)','ANGLE (NVIDIA, GeForce RTX 3050, Direct3D11)']){
+    const gl={getExtension:()=>({UNMASKED_RENDERER_WEBGL:1}),getParameter:()=>device}
+    assert.equal(context({getContext:()=>gl},true).device,device)
+  }
+  const masked={getExtension:()=>null,getParameter:()=>'Microsoft Basic Render Driver'}
+  assert.equal(context({getContext:()=>masked},true),undefined)
+})
