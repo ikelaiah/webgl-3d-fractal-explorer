@@ -334,7 +334,7 @@ function drawWindowsGPU(s){
     closeNormalGPU()
     try{normalDevice=graphicsDevice('Normal',s.kind,s.variant)}
     catch(e){failNormalGPU(e);return}
-    normalDevice.budget=8192
+    normalDevice.budget=2048
   }
   const d=normalDevice
   d.next=s
@@ -368,7 +368,7 @@ async function paintGPU(d){
       pixels.set(result.pixels,4*s.w*y)
       y+=rows
       const ms=Math.max(1,performance.now()-start)
-      d.budget=Math.max(2048,Math.min(65536,d.budget*Math.min(1.5,16/ms)))
+      d.budget=Math.max(512,Math.min(16384,d.budget*Math.min(1.5,16/ms)))
       if(!s.preview)engine.textContent='WebGL 2 · '+Math.floor(100*y/s.h)+'%'
     }
     if(y!==s.h)continue

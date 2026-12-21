@@ -171,7 +171,9 @@ On Windows, live CPU rendering starts on demand with up to two workers. In Norma
 
 Click the bottom-left renderer indicator in **Normal** to try WebGL 2. Windows uses a separate worker to compile only the selected shape and variation. The previous image stays visible while a 32 × 24 test runs. Click **Testing GPU · Cancel** to stop. A failed test, a detected software renderer or a stalled frame returns to CPU rendering with an explanation.
 
-For Studio acceleration, choose **Studio → Render → Engine** and select WebGPU or WebGL 2. On Windows, CPU previews remain active while the selected engine handles compatible final passes in a separate worker. These choices are independent. Reopening a scene on Windows keeps the current engine selection. Reload to return to the safe default.
+For Studio acceleration, choose **Studio → Render → Engine** and select WebGPU or WebGL 2. Both engines compile the selected fractal separately. On Windows, CPU previews remain active while a separate worker tests the selected engine with an 8 × 8 Studio render. It checks the color and depth results before processing short strips at the requested resolution. Normal and Studio engine choices are independent. Reopening a scene on Windows keeps the current engine selection. Reload to return to the safe default.
+
+If a GPU request times out, the notice names the last stage reached. A worker timeout can recover from a stalled request while the browser is responsive. A hang in the browser’s shared graphics process can also stop the page from updating.
 
 If a hosted version freezes or shows controls over a blank canvas, append `?renderer=cpu` to its address and reload. If the address already contains a query, append `&renderer=cpu` instead, before any # fragment. This locks rendering to the CPU on all platforms. Remove the parameter and reload to allow acceleration again.
 

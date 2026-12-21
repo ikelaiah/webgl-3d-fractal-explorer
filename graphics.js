@@ -5,6 +5,7 @@ function graphicsThread(){
   onmessage=async({data:{s,from,rows,mask}})=>{
     try{
       if(!device){
+        postMessage({stage:'device setup'})
         if(mode==='WebGPU'){
           const adapter=await navigator.gpu?.requestAdapter({powerPreference:s.battery?'low-power':'high-performance'})
           if(!adapter)throw Error('No WebGPU adapter')
@@ -13,17 +14,38 @@ function graphicsThread(){
              /swiftshader|llvmpipe|software|basic render driver/i.test([info?.architecture,info?.description].join(' '))){
             throw Error('WebGPU is using a software adapter')
           }
-          device=await createCompute(adapter)
+          postMessage({stage:'compute pipeline'})
+          device=await createCompute(adapter,source)
         }else{
-          device=createGPU(new OffscreenCanvas(1,1),source,mode==='Normal')
+          const canvas=new OffscreenCanvas(1,1)
+          const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})
+          if(!gl)throw Error('WebGL 2 unavailable')
+          const pixel=new Uint8Array(4)
+          gl.clearColor(0,1,0,1)
+          gl.clear(gl.COLOR_BUFFER_BIT)
+          gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+          if(pixel[1]!==255||gl.getError())throw Error('WebGL device test failed')
+          postMessage({stage:'shader compilation'})
+          device=createGPU(canvas,source,mode==='Normal')
           if(!device)throw Error('WebGL 2 unavailable')
+        }
+        postMessage({stage:'test render'})
+        if(mode!=='Normal'){
+          if(!device.sample)throw Error('Floating point rendering unavailable')
+          // Exercise the actual shader, float targets and readback in one
+          // workgroup before accepting any full-width Studio requests.
+          const probe={...s,w:8,h:8,refH:8,frameWidth:8,frameHeight:8,left:0,top:0,
+            samples:1,bounces:0,transparent:false}
+          const [rgb,guide]=await device.sample(probe,0,8)
+          if(!rgb.every(Number.isFinite)||!guide.every(Number.isFinite)||rgb[3]!==1)
+            throw Error('Studio test render failed')
+          postMessage({stage:'first strip'})
         }
       }
       if(mode==='Normal'){
         const pixels=device.strip(s,from,rows)
         postMessage({pixels,software:device.software},[pixels.buffer])
       }else{
-        if(!device.sample)throw Error('Floating point rendering unavailable')
         const [pixels,guide]=await device.sample(s,from,rows,mask)
         postMessage({pixels,guide},[pixels.buffer,guide.buffer])
       }
@@ -36,7 +58,7 @@ function graphicsSource(mode,kind,variant){
   const data={mode,materials,surfaceDefaults,studios}
   const functions=[marchRadius,appearance,mandelboxSettings,gasketSpheres,configureShader,graphicsThread]
   if(mode==='WebGPU'){
-    Object.assign(data,{kernelSource,kernelLayout})
+    Object.assign(data,{source:kernelSource(kind),kernelLayout})
     functions.push(createCompute)
   }else{
     data.source=shapeShader(kind,mode!=='Normal',variant)
@@ -63,6 +85,7 @@ function graphicsDevice(mode,kind,variant=0){
   worker.onerror=worker.onmessageerror=e=>{e.preventDefault();close(e.message||'Graphics worker unavailable')}
   worker.onmessage=({data})=>{
     if(!pending)return
+    if(data.stage){pending.stage=data.stage;return}
     if(data.error){close(data.error);return}
     clearTimeout(timeout)
     ready=true
@@ -74,7 +97,7 @@ function graphicsDevice(mode,kind,variant=0){
     return new Promise((resolve,reject)=>{
       if(!worker||pending)throw Error('Graphics worker unavailable')
       pending={resolve,reject}
-      timeout=setTimeout(()=>close('GPU timed out'),ready?3500:mode==='WebGPU'?12000:7000)
+      timeout=setTimeout(()=>close('GPU timed out during '+(pending.stage||(ready?'rendering':'startup'))),ready?3500:mode==='WebGPU'?12000:7000)
       try{worker.postMessage({s,from,rows,mask})}
       catch(e){close(e.message)}
     })

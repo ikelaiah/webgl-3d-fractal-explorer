@@ -295,10 +295,14 @@ const studioShader=`precision highp float;
     // @endShapes
   }
   float field(vec3 p){
-    if(twist==0.)return raw(p);
-    float angle=twist*p.y,co=cos(angle),si=sin(angle);
-    p.xz=mat2(co,si,-si,co)*p.xz;
-    return raw(p)/(1.+abs(twist)*min(1.5,length(p.xz)));
+    // A single call site keeps Direct3D from inlining the fractal twice.
+    float stretch=1.;
+    if(twist!=0.){
+      float angle=twist*p.y,co=cos(angle),si=sin(angle);
+      p.xz=mat2(co,si,-si,co)*p.xz;
+      stretch+=abs(twist)*min(1.5,length(p.xz));
+    }
+    return raw(p)/stretch;
   }
   uniform vec4 sources[3];
   uniform vec3 lightColors[3],tint,skyTop,skyBottom;
@@ -381,19 +385,18 @@ const studioShader=`precision highp float;
   }
   float grainAt(vec3 p,float e){
     float grain=hash(dot(p,vec3(387.7,233.1,435.8)))-.5;
+    float value=.35*grain;
     if(material==MAT_MARBLE||material==MAT_JADE||material==MAT_AMBER){
       float warp=1.5*noise3(p*2.)+.43*noise3(p*6.)+.14*noise3(p*22.)+.042*noise3(p*78.);
       float band=abs(sin(dot(p,vec3(4,2.8,1.6))+warp*6.));
-      return material==MAT_MARBLE?-.57*exp(-band*18.)-.25*exp(-band*4.)+.08*grain:.52*(warp-1.)-.18*exp(-band*3.);
-    }
-    if(material==MAT_STONE)return .49*(noise3(p*vec3(4,38,5)+vec3(0,sin(p.z*5.),0))-.54)+.17*grain;
-    if(material==MAT_CARBON){
+      value=material==MAT_MARBLE?-.57*exp(-band*18.)-.25*exp(-band*4.)+.08*grain:.52*(warp-1.)-.18*exp(-band*3.);
+    }else if(material==MAT_STONE)value=.49*(noise3(p*vec3(4,38,5)+vec3(0,sin(p.z*5.),0))-.54)+.17*grain;
+    else if(material==MAT_CARBON){
       vec2 v=25.*(p.x+p.z*.61+vec2(p.y,-p.y));
       bool weft=mod(floor(v.x)+floor(v.y),2.)>0.;
-      return ((weft?.48:-.43)+.24*sin((weft?v.x:v.y)*19.))/(1.+e*40.);
-    }
-    if(material==MAT_GOLD||material==MAT_ALUMINIUM||material==MAT_TITANIUM)return (.24*sin(897.*p.y+7.*sin(5.*p.x+p.z))+.19*grain)/(1.+110.*e);
-    return .35*grain;
+      value=((weft?.48:-.43)+.24*sin((weft?v.x:v.y)*19.))/(1.+e*40.);
+    }else if(material==MAT_GOLD||material==MAT_ALUMINIUM||material==MAT_TITANIUM)value=(.24*sin(897.*p.y+7.*sin(5.*p.x+p.z))+.19*grain)/(1.+110.*e);
+    return value;
   }
   vec3 pbr(vec3 p,vec3 n,vec3 d,float e,float nv,float ao,vec3 base){
     float grain=surfaceB.y*grainAt(p,e);
@@ -426,7 +429,8 @@ const studioShader=`precision highp float;
       if(nl>0.&&vis>0.){
         vec3 H=normalize(L-d);
         float nh=clamp(dot(n,H),0.,1.),vh=clamp(dot(L,H),0.,1.);
-        float f=pow(1.-vh,5.),a2=max(.00004,r*r*r*r+.05*lightSize[i]*lightSize[i]/dist);
+        float size=i==0?lightSize.x:i==1?lightSize.y:lightSize.z;
+        float f=pow(1.-vh,5.),a2=max(.00004,r*r*r*r+.05*size*size/dist);
         float den=nh*nh*(a2-1.)+1.,k=(r+1.)*(r+1.)/8.;
         float smith=nl/((max(.001,nv)*(1.-k)+k)*(nl*(1.-k)+k));
         float coating=1.-.991*nh*nh;
@@ -444,16 +448,29 @@ const studioShader=`precision highp float;
     return result;
   }
   // @endStudio
+  // @normal
   float environment(vec3 r){
     float horizon=.04+.65*max(0.,r.y)+.3*max(0.,-r.y);
     float strip=max(0.,1.-abs(r.x+.68)*5.)*max(0.,1.-abs(r.y-.18))*max(0.,r.z);
     float panel=max(0.,1.-abs(r.z-.35)*6.)*max(0.,1.-abs(r.y-.36))*max(0.,r.x);
     return horizon+3.1*strip+2.8*panel+1.9*max(0.,1.-abs(r.y-.66)*4.)+.48*max(0.,1.-abs(r.y+.38)*4.);
   }
+  // @endNormal
   vec3 shade(vec3 p,vec3 rd,float e,int steps,float q){
     e*=1.6;
-    vec2 o=vec2(e,0.);
-    vec3 gradient=vec3(field(p+o.xyy)-field(p-o.xyy),field(p+o.yxy)-field(p-o.yxy),field(p+o.yyx)-field(p-o.yyx));
+    // Rotate the offset for the six central differences. Only one field
+    // call site is needed, even for the most complex distance estimators.
+    vec3 offset=vec3(e,0.,0.),gradient=vec3(0.);
+    for(int i=0;i<6;i++){
+      float dist=field(p+offset);
+      if(i%2==0){
+        gradient.x=dist;
+        offset=-offset;
+      }else{
+        gradient=vec3(gradient.yz,gradient.x-dist);
+        offset=-offset.zxy;
+      }
+    }
     vec3 n=gradient/max(1e-20,length(gradient));
     surfaceNormal=n;
     float ao=0.;
@@ -465,10 +482,11 @@ const studioShader=`precision highp float;
     float ambient=max(.12,1.-ao*.17*occlusion);
     float f=clamp(q*2.45+.24*sin(dot(p,vec3(5,8,3)))+.15,0.,2.);
     vec3 base=mix(mix(p0,p1,min(f,1.)),p2,max(0.,f-1.))/255.;
-    vec3 diffuse,glossy;
     // @studio
-    if(studio==1)return pbr(p,n,rd,e,facing,max(.08,1.-ao*.19*occlusion),base);
+    return pbr(p,n,rd,e,facing,max(.08,1.-ao*.19*occlusion),base);
     // @endStudio
+    // @normal
+    vec3 diffuse,glossy;
     {
       vec3 L=vec3(0.,.72,0.)-.44*rd-.55*right;
       float diff=max(0.,dot(n,L));
@@ -498,11 +516,12 @@ const studioShader=`precision highp float;
     }
     if(material==MAT_GLASS){
       float frost=clamp(.38-1.45*(rd.y-.32*n.y),0.,1.);
-      vec3 through=studio==1?mix(skyTop,skyBottom,frost):vec3(.2+.14*frost);
+      vec3 through=vec3(.2+.14*frost);
       linear+=(.15+through*through)*(.2+.8*pigment)*(.5+.5*ambient)*(1.-edge);
     }
     if(material==MAT_NEON)linear+=pigment*(1.35+3.8*(1.-facing))*(.65+.35*ambient);
     return sqrt(linear/(1.+(material==MAT_PORCELAIN?.92:.66)*linear));
+    // @endNormal
   }
   void main(){
     if(masked&&texelFetch(convergence,ivec2(gl_FragCoord.xy),0).r==0.){color=vec4(0.);guide=vec4(0.);return;}
@@ -520,11 +539,11 @@ const studioShader=`precision highp float;
       rd=normalize(target-camera);
     }
     vec3 origin=camera,result=vec3(0.),weight=vec3(1.);
-    float clearance=1.,glow=0.,alpha=1.;
+    float alpha=1.;
     guide=vec4(0.,1.,0.,-12.);
     bool floorRay=false;
     for(int bounce=0;bounce<14;bounce++){
-      float floorT=studio==1&&rd.y<-.000001?(floorY-origin.y)/rd.y:1e10;
+      float floorT=rd.y<-.000001?(floorY-origin.y)/rd.y:1e10;
       float t=0.,end=min(floorT,8.);
       if(bound>0.){
         float b=dot(origin,rd),disc=b*b+bound*bound-dot(origin,origin);
@@ -541,7 +560,6 @@ const studioShader=`precision highp float;
         e=max(.00000022,(t+.015*camDistance)*.46*scale/refH);
         float dist=field(p);
         if(dist<e){steps=i;hit=true;break;}
-        if(material==MAT_NEON)clearance=min(clearance,dist);
         t+=dist*.85;
       }
       if(hit){
@@ -567,11 +585,6 @@ const studioShader=`precision highp float;
       if(bounce==0){
         guide.w=-min(floorT,12.)*dot(rd,forward);
         if(cutout){alpha=0.;break;}
-        if(material==MAT_NEON)glow=.55*exp(-clearance*16.);
-      }
-      if(studio==0){
-        result=(vec3(4,7,12)+vec3(9,17,21)/(1.+9.*dot(uv,uv)))/255.;
-        break;
       }
       if(bounce>0&&floorT>10.)break;
       origin+=floorT*rd;
@@ -585,12 +598,12 @@ const studioShader=`precision highp float;
       floorRay=true;
       rd.y=-rd.y;
     }
-    color=vec4(linearPass?clamp(result,0.,64.):studio==1?develop(result,pixel/frame.xy-.5):result+glow*p1/255.,alpha);
+    color=vec4(linearPass?clamp(result,0.,64.):develop(result,pixel/frame.xy-.5),alpha);
   }
   `
 
 // Remove unrelated distance fields before ANGLE translates and inlines GLSL.
-function shapeShader(kind,studio,variant=0){
+function shapeShader(kind,studio,variant=0,topDown=true){
   const lines=[]
   let include=true
   for(const line of studioShader.split('\n')){
@@ -600,14 +613,15 @@ function shapeShader(kind,studio,variant=0){
       include=true
       if(![1,2,3].includes(kind))lines.push('    return 1e10;')
     }else if(tag==='// @studio')include=studio
-    else if(tag==='// @endStudio')include=true
+    else if(tag==='// @normal')include=!studio
+    else if(tag==='// @endStudio'||tag==='// @endNormal')include=true
     else if(!studio&&tag==='void main(){')break
     else if(include)lines.push(line)
   }
   // Normal mode reads top-down strips from the 8-bit framebuffer.
   if(!studio)lines.push(`
     void main(){
-      vec2 pixel=vec2(gl_FragCoord.x,frame.y-gl_FragCoord.y-strip);
+      vec2 pixel=${topDown?'vec2(gl_FragCoord.x,frame.y-gl_FragCoord.y-strip)':'gl_FragCoord.xy'};
       vec2 uv=(pixel-.5*frame.xy)/frame.y;
       uv.y-=lift;
       vec3 rd=normalize(forward+scale*(uv.x*right+uv.y*up));
@@ -624,39 +638,58 @@ function shapeShader(kind,studio,variant=0){
       if(material==MAT_NEON)bg+=.55*exp(-clearance*16.)*p1;
       color=vec4(bg/255.,1.);
     }`)
-  return lines.join('\n').replace('uniform int studio,variant,kind,iterations,ballCount;',
+  const source=lines.join('\n')
+  // The compute generator keeps the same packed uniform layout for every shape.
+  if(variant===null)return source
+  const glsl=kind===6?source:source.replace('uniform vec4 balls[128];','')
+  return glsl.replace('uniform int studio,variant,kind,iterations,ballCount;',
     'const int kind='+kind+',studio='+(studio?1:0)+',variant='+variant+'; uniform int iterations,ballCount;')
 }
 
-function createGPU(canvas,source=studioShader,normalOnly=false) {
+function createGPU(canvas,source,normalOnly=false) {
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})
   if(!gl)return
-  const program=gl.createProgram()
-  function shader(type,source){
-    const sh=gl.createShader(type)
-    gl.shaderSource(sh,'#version 300 es\n'+source)
-    gl.compileShader(sh)
-    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh))
-    gl.attachShader(program,sh)
-    gl.deleteShader(sh)
-  }
-  shader(gl.VERTEX_SHADER,`void main(){
-    gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
-  }`)
-  shader(gl.FRAGMENT_SHADER,source)
-  gl.linkProgram(program)
-  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
-  gl.useProgram(program)
+  let program,activeKey
   const uniforms=new Map()
+  function compile(fragment){
+    activeKey=undefined
+    if(program)gl.deleteProgram(program)
+    uniforms.clear()
+    program=gl.createProgram()
+    function shader(type,source){
+      const sh=gl.createShader(type)
+      gl.shaderSource(sh,'#version 300 es\n'+source)
+      gl.compileShader(sh)
+      if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh))
+      gl.attachShader(program,sh)
+      gl.deleteShader(sh)
+    }
+    shader(gl.VERTEX_SHADER,`void main(){
+      gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
+    }`)
+    shader(gl.FRAGMENT_SHADER,fragment)
+    gl.linkProgram(program)
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
+    gl.useProgram(program)
+  }
+  if(source)compile(source)
   const loc=k=>{
     if(!uniforms.has(k))uniforms.set(k,gl.getUniformLocation(program,k))
     return uniforms.get(k)
   }
   const draw=(s,offscreen=false)=>{
+    // The shared display canvas keeps just the current shape's program.
+    if(!source){
+      const key=[s.kind,s.variant,s.studio].join('/')
+      if(key!==activeKey){
+        compile(shapeShader(s.kind,s.studio,s.variant,false))
+        activeKey=key
+      }
+    }
     if(!offscreen){
-    if(canvas.width!==s.w)canvas.width=s.w
-    if(canvas.height!==s.h)canvas.height=s.h
-    gl.viewport(0,0,s.w,s.h)
+      if(canvas.width!==s.w)canvas.width=s.w
+      if(canvas.height!==s.h)canvas.height=s.h
+      gl.viewport(0,0,s.w,s.h)
     }
     configureShader(s,gl,loc)
     gl.drawArrays(gl.TRIANGLES,0,3)

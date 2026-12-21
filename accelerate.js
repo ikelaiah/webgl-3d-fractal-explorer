@@ -18,10 +18,10 @@ function interactiveBudget(rate,studio){
 
 // Compute in short strips so the browser can respond between submissions.
 // Configuration is populated by the same code as the WebGL uniform block.
-async function createCompute(adapter){
+async function createCompute(adapter,source){
   const device=await adapter.requestDevice()
   try{
-    const module=device.createShaderModule({code:kernelSource})
+    const module=device.createShaderModule({code:source})
     const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}})
     const values=new Float32Array(kernelLayout.rows+1)
     const put=(key,value)=>{
@@ -72,7 +72,7 @@ async function createCompute(adapter){
 }
 
 function hardwareScheduler(){
-  let compute,attempt,serial=Promise.resolve(),brokenGL=false,isolated
+  let compute,attempt,computeKind,serial=Promise.resolve(),brokenGL=false,isolated
   function release(){
     isolated?.close()
     isolated=null
@@ -90,14 +90,30 @@ function hardwareScheduler(){
       return {name:mode,sample:isolated.sample}
     }
     if(mode!=='WebGL 2'&&navigator.gpu&&!(mode==='Auto'&&gpu?.software)){
-      if(!attempt)attempt=(async()=>{
-        const adapter=await navigator.gpu.requestAdapter({powerPreference:s.battery?'low-power':'high-performance'})
-        if(!adapter||mode==='Auto'&&(gpu?.software||adapter.info?.isFallbackAdapter||/swiftshader|llvmpipe/i.test(adapter.info?.description))){attempt=null;return}
-        compute=await createCompute(adapter)
-      })().catch(e=>console.warn('WebGPU unavailable',e.message))
+      // A camera change can race compilation. Discard stale pipelines and
+      // never submit a scene to a distance field for a different shape.
+      if(computeKind!==s.kind){
+        compute?.destroy()
+        compute=attempt=null
+        computeKind=s.kind
+      }
+      if(!attempt){
+        const pending=(async()=>{
+          const adapter=await navigator.gpu.requestAdapter({powerPreference:s.battery?'low-power':'high-performance'})
+          if(!adapter||mode==='Auto'&&(gpu?.software||adapter.info?.isFallbackAdapter||/swiftshader|llvmpipe/i.test(adapter.info?.description))){
+            if(attempt===pending)attempt=null
+            return
+          }
+          if(attempt!==pending)return
+          const device=await createCompute(adapter,kernelSource(s.kind))
+          if(attempt===pending)compute=device
+          else device.destroy()
+        })().catch(e=>console.warn('WebGPU unavailable',e.message))
+        attempt=pending
+      }
       if(mode==='Auto')await Promise.race([attempt,new Promise(resolve=>setTimeout(resolve,550))])
       else await attempt
-      if(compute)return {name:'WebGPU',...compute}
+      if(compute&&computeKind===s.kind)return {name:'WebGPU',...compute}
     }
     if(!brokenGL&&gpu?.sample&&(mode==='WebGL 2'||!gpu.software))return {name:'WebGL 2',sample:gpu.sample,device:gpu.device}
     return null
@@ -105,7 +121,7 @@ function hardwareScheduler(){
   async function run(state,s,from,to,mask,alive,update){
     const backend=state.backend
     const pixels=new Float32Array((to-from)*s.w*4),guides=new Float32Array(pixels.length)
-    let budget=policy.windows?4096:backend.name==='WebGPU'?32768:8192
+    let budget=policy.windows?1024:backend.name==='WebGPU'?32768:8192
     for(let y=from;y<to;){
       if(!alive())return
       if(state.paused){await new Promise(r=>setTimeout(r,60));continue}
@@ -115,7 +131,7 @@ function hardwareScheduler(){
         const t=performance.now()
         const [rgb,g]=await backend.sample(s,y,rows,mask?.subarray(offset,next))
         pixels.set(rgb,offset*4);guides.set(g,offset*4)
-        budget=Math.min(policy.windows?32768:131072,Math.max(4096,budget*Math.min(1.5,22/Math.max(1,performance.now()-t))))
+        budget=Math.min(policy.windows?8192:131072,Math.max(policy.windows?512:4096,budget*Math.min(1.5,22/Math.max(1,performance.now()-t))))
         if(s.load<1||backend.name==='WebGL 2')await new Promise(resolve=>setTimeout(resolve,s.load<1?12:0))
       }
       y+=rows
