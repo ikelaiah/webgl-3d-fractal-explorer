@@ -1,163 +1,253 @@
-// In-view refinement and offline PNG rendering share the same worker scheduler.
-// An export holds a snapshot of the camera and renders only a band at a time.
+// One pass scheduler handles the live viewport, stills, passes, batches and
+// turntables. A new camera request invalidates all pending work by identity.
 function createOutput(){
   const status=$('#renderStatus'),panel=$('#exportPanel'),resolution=$('#resolution')
-  const orientation=$('#orientation')
+  const orientation=$('#orientation'),format=$('#format'),batch=$('#batchList')
   const transparent=$('#transparent'),button=$('#exportStart'),details=$('#exportStatus')
-  const count=slider('Samples per pixel',1,128,1,'',$('#exportRanges'))
-  count.oninput=()=>{count.sync();describe()}
-  let active=null,latest=null
-  const filename=()=>(studio?'Forma-Studio-':'Forma-')+shapes[kind].name+'-'+shapes[kind].variants[variant]+'-'+themes[theme][0]+'-'+materials[material].name+'.png'
-  function progress(state,amount,force=false){
+  const count=slider('Samples per pixel',1,1024,1,'',$('#exportRanges'))
+  const checks=Object.entries(materials).map(([id,m])=>{
+    const label=document.createElement('label'),box=document.createElement('input')
+    box.type='checkbox';box.value=id;label.append(box,m.name);batch.append(label)
+    box.onchange=describe
+    return box
+  })
+  let active=null,latest=null,cache
+  const filename=()=>(studio?'Forma-Studio-':'Forma-')+shapes[kind].name+'-'+shapes[kind].variants[variant]+'-'+themes[theme][0]+'-'+materials[material].name
+  const seconds=state=>((state.paused||performance.now())-state.start)/1000
+  const live=state=>active===state
+  function progress(state,f,force=false){
     const now=performance.now()
-    if(!force&&now-state.updated<150)return
+    if(!live(state)||(!force&&now-state.updated<160))return
     state.updated=now
-    const elapsed=(now-state.start)/1000
-    const left=elapsed*(1-amount)/amount
-    const eta=amount>0&&elapsed>.8?' · '+(left>=60?Math.ceil(left/60)+' min':Math.ceil(left)+' s')+' left':''
+    const {s,index,list,from,to,pass,acc}=state
+    const band=state.top+(state.bottom-state.top)*Math.min(1,(pass+f)/s.samples)
+    const amount=(index+band/s.h)/list.length
+    const elapsed=seconds(state),left=elapsed*(1-amount)/amount
+    const eta=amount>0&&elapsed>.8&&left>=1?' · '+(left>=60?Math.ceil(left/60)+' min':Math.ceil(left)+' s')+' left':''
     const percent=Math.floor(100*amount)+'%'
+    const backend=state.backend?state.backend.name+' · '+(state.backend.device||'GPU'):cpuLabel(s.load)
     if(state.exporting){
       $('#exportProgress').value=amount
-      $('#exportText').textContent='Rendering '+percent+eta
+      $('#exportText').textContent=(list.length>1?(index+1)+' of '+list.length+' · ':'')+backend+' · '+percent+eta
     }else{
       if(elapsed>1)status.hidden=false
       $('#renderProgress').value=amount
-      $('#progressText').textContent='Pass '+(state.pass+1)+' / '+state.s.samples+' · '+percent+eta
+      $('#progressText').textContent='Pass '+Math.min(pass+1,s.samples)+' / '+s.samples+' · '+percent+eta
+      lab.report(s,backend,Math.min(pass+1,s.samples),1-acc.remaining/(s.w*(to-from)),elapsed)
     }
   }
   function lock(value){
-    for(const input of [count,resolution,orientation,transparent])input.disabled=value
-    details.hidden=!value
-    button.hidden=value
+    for(const el of panel.querySelectorAll('select,input'))el.disabled=value
+    details.hidden=!value;button.hidden=value
+  }
+  // Pause time is excluded from the viewport budget. Outstanding workers
+  // finish their strip, but stale replies never replace the displayed frame.
+  function setDeadline(state){
+    clearTimeout(state.deadline)
+    if(state.paused||state.exporting||!state.s?.timeLimit)return
+    state.deadline=setTimeout(()=>{
+      if(!live(state))return
+      cancel()
+      engine.textContent='Time limit reached'
+    },Math.max(0,(state.s.timeLimit-seconds(state))*1000))
+  }
+  function pause(){
+    if(!active)return
+    const state=active
+    if(state.paused){
+      state.start+=performance.now()-state.paused;state.paused=0
+      if(job){job.paused=false;pool.forEach(dispatch)}
+      else if(state.resume){const fn=state.resume;state.resume=null;fn()}
+    }else{
+      state.paused=performance.now()
+      if(job)job.paused=true
+    }
+    setDeadline(state)
+    $('#pauseRender').textContent=$('#exportPause').textContent=state.paused?'Resume':'Pause'
   }
   function cancel(){
     if(!active)return
-    if(active.exporting&&active.canvas)active.canvas.width=1
+    clearTimeout(active.deadline)
     job=null;active=null
     status.hidden=true
     lock(false)
     engine.classList.remove('busy')
   }
+  $('#pauseRender').onclick=$('#exportPause').onclick=pause
   $('#stopRender').onclick=cancel
   $('#exportCancel').onclick=()=>{cancel();describe()}
-  function encode(canvas,state){
-    $('#exportText').textContent='Encoding PNG…'
-    $('#exportProgress').value=1
-    try{
-      canvas.toBlob(blob=>{
-        if(state!==active)return
-        if(!blob){failed();return}
-        const a=document.createElement('a')
-        a.download=state.name;a.href=URL.createObjectURL(blob)
-        a.click()
-        setTimeout(()=>URL.revokeObjectURL(a.href),60000)
-        cancel();panel.close()
-      },'image/png')
-    }catch{failed()}
-  }
-  function failed(){
+  function fail(state,error){
+    if(!live(state))return
     cancel()
-    $('#exportInfo').textContent='This browser could not allocate the PNG. Try a smaller resolution.'
+    console.warn(error)
+    const message='Render stopped. '+(error.message||'Try a smaller resolution.')
+    if(state.exporting)$('#exportInfo').textContent=message
+    else{engine.textContent='Render stopped';engine.title=message}
   }
-  function startBand(state){
-    const {s}=state
-    // Keep the overlap from the last band. The two bloom kernels need
-    // neighbouring rows but no camera ray should have to be retraced.
-    const r=s.bloom?Math.max(2,Math.round(s.h*.013)):0
-    const pad=r+Math.ceil(r/2)
-    state.bottom=state.exporting?Math.min(state.top+Math.max(256,2*pad),s.h):s.h
-    const prevFrom=state.from
-    state.from=Math.max(0,state.top-pad)
-    state.first=state.to||0
-    state.to=Math.min(s.h,state.bottom+pad)
-    state.pass=0
-    const length=(state.to-state.from)*s.w*4
-    if(state.sum){
-      const offset=(state.from-prevFrom)*s.w*4
-      state.sum.copyWithin(0,offset)
-      state.sum.fill(0,(state.first-state.from)*s.w*4)
-    }else state.sum=new Float32Array(Math.min(s.h,state.bottom+2*pad)*s.w*4)
-    state.band=state.sum.subarray(0,length)
-    if(state.first===state.to)paintBand(state)
-    else sample(state)
-  }
-  function paintBand(state){
-    const {s,band:sum,from}=state
+  async function write(state){
+    const {s,acc,pass,from,to,mode}=state
+    const raw=acc.resolve(pass)
     let rgba
-    if(s.studio)rgba=develop({...s,bandStart:from},sum,s.samples)
-    else{
-      rgba=new Uint8ClampedArray(sum.length)
-      for(let i=0;i<sum.length;i+=4){
-        if(sum[i+3])for(let c=0;c<3;c++)rgba[i+c]=sum[i+c]/sum[i+3]
-        rgba[i+3]=255*sum[i+3]/s.samples
+    const start=(state.top-from)*s.w*4,end=(state.bottom-from)*s.w*4
+    const hdr=mode==='Radiance HDR'
+    if(s.studio){
+      const filtered=denoise(s,raw,acc.guide,pass)
+      if(hdr){
+        const rows=filtered.slice(start,end)
+        for(let i=0;i<rows.length;i++)rows[i]/=pass
+        state.chunks.push(formats.hdrRows(rows,s.w))
+      }else if(s.layer){
+        rgba=new Uint8ClampedArray(raw.length)
+        for(let i=0;i<raw.length;i++)rgba[i]=255*raw[i]/pass
+      }else rgba=develop({...s,bandStart:from},filtered,pass,mode==='PNG 16-bit'?16:8)
+    }else{
+      rgba=new Uint8ClampedArray(raw.length)
+      for(let i=0;i<raw.length;i+=4){
+        if(raw[i+3])for(let c=0;c<3;c++)rgba[i+c]=raw[i+c]/raw[i+3]
+        rgba[i+3]=255*raw[i+3]/pass
       }
     }
-    const image=new ImageData(rgba,s.w)
-    state.ctx.putImageData(image,0,from,0,state.top-from,s.w,state.bottom-state.top)
-    state.top=state.bottom
-    if(state.top<s.h)startBand(state)
-    else encode(state.canvas,state)
+    if(!hdr)await state.encoder.rows(rgba.subarray(start,end))
+    if(!live(state))return
+    state.acc=null
+    if(state.bottom<s.h){
+      state.top=state.bottom
+      startBand(state)
+      return
+    }
+    if(!hdr)await state.encoder.frame()
+    if(!live(state))return
+    if(state.mode==='Material batch'||state.mode==='Render passes'){
+      state.files.push({name:state.list[state.index].label+'.png',blob:state.encoder.blob()})
+      state.encoder=null
+    }
+    if(++state.index<state.list.length){startItem(state);return}
+    $('#exportText').textContent='Finishing file…'
+    $('#exportProgress').value=1
+    const bundle=state.files.length>0
+    const blob=bundle?await formats.zip(state.files):hdr?new Blob(state.chunks,{type:'image/vnd.radiance'}):state.encoder.blob()
+    const ext=bundle?'.zip':hdr?'.hdr':state.mode==='Turntable APNG'?'-turntable.png':'.png'
+    if(live(state)){download(blob,state.name+ext);cancel();panel.close()}
+  }
+  function finished(state){
+    if(!live(state))return
+    const {s,acc}=state
+    state.pass++
+    acc.check(state.pass)
+    const timed=!state.exporting&&s.timeLimit>0&&seconds(state)>=s.timeLimit
+    const done=timed||!acc.remaining||state.pass>=s.samples
+    if(!state.exporting&&(done||state.pass===1||performance.now()-state.displayed>240)){
+      const sum=acc.resolve(state.pass)
+      const filtered=denoise(s,sum,acc.guide,state.pass)
+      const pixels=develop(s,filtered,state.pass)
+      const depths=new Float32Array(s.w*s.h)
+      for(let i=0;i<depths.length;i++)depths[i]=acc.guide[i*4+3]
+      publish({pixels,s,depths})
+      state.displayed=performance.now()
+      if(done){
+        state.pass--;progress(state,1,true);state.pass++
+        clearTimeout(state.deadline)
+        active=null;status.hidden=true;engine.classList.remove('busy')
+        latest=timed?null:s
+        library.remember(s,s.region?$('#regionView'):view,filtered===sum?null:develop(s,sum,state.pass))
+        return
+      }
+    }
+    if(done){write(state).catch(e=>fail(state,e));return}
+    sample(state)
   }
   function sample(state){
-    const {s,pass,from,to,exporting}=state
+    if(!live(state))return
+    if(state.paused){state.resume=()=>sample(state);return}
+    const {s,pass,from,to,exporting,acc}=state
     const offsetX=!s.studio&&s.samples>1?(pass+1)*.754877666%1-.5:0
     const offsetY=!s.studio&&s.samples>1?(pass+1)*.569840291%1-.5:0
-    const sum=state.band,first=state.first
-    cpu({...s,pass,offsetX,offsetY,linear:s.studio},{from:first,to,exporting,
-      update:f=>progress(state,(first+(to-first)*(pass+f)/s.samples)/s.h),
-      tile:(pixels,pos)=>{
-        const base=pos+(first-from)*s.w*4
-        if(s.studio){
-          for(let i=0;i<pixels.length;i++)sum[base+i]+=pixels[i]
-        }else{
-          for(let i=0;i<pixels.length;i+=4){
-            const a=pixels[i+3]/255
-            for(let c=0;c<3;c++)sum[base+i+c]+=pixels[i+c]*a
-            sum[base+i+3]+=a
-          }
-        }
-      },
-      finish:frame=>{
-        if(state!==active)return
-        state.pass++
-        if(!exporting){
-          frame.pixels=develop(s,sum,state.pass)
-          publish(frame)
-        }
-        if(state.pass<s.samples){sample(state);return}
-        if(!exporting){
-          active=null;status.hidden=true
-          engine.classList.remove('busy')
-          latest=s
-          return
-        }
-        try{paintBand(state)}catch{failed()}
-      }})
+    const frame={...s,pass,offsetX,offsetY,linear:s.studio}
+    const update=f=>progress(state,f)
+    if(state.backend){
+      lab.hardware.submit(state,frame,from,to,acc.active,()=>live(state),update).then(result=>{
+        if(!live(state)||!result)return
+        acc.add(result.pixels,0,pass,result.guides)
+        finished(state)
+      }).catch(error=>{
+        if(!live(state))return
+        console.warn('GPU fallback',error.message)
+        lab.hardware.disable(state.backend.name);state.backend=null
+        startBand(state)
+      })
+    }else{
+      cpu(frame,{from,to,exporting,update,mask:acc.active,guide:!pass&&s.studio,photons:state.photons,
+        tile:(pixels,pos,guides)=>acc.add(pixels,pos,pass,guides),
+        finish:()=>finished(state)})
+    }
+  }
+  function startBand(state){
+    const {s,top,exporting}=state
+    // Halo width includes both bright-pass kernels and the denoiser.
+    const r=s.bloom&&!s.layer?Math.max(2,Math.round(s.h*.013)):0
+    const pad=r+Math.ceil(r/2)+(s.denoise?1:0)
+    state.bottom=exporting?Math.min(top+Math.max(256,2*pad),s.h):s.h
+    state.from=Math.max(0,top-pad);state.to=Math.min(s.h,state.bottom+pad)
+    state.pass=0
+    state.acc=accumulation(s,(state.to-state.from)*s.w)
+    progress(state,0,true)
+    sample(state)
+  }
+  async function runItem(state){
+    const s=state.s=state.list[state.index]
+    state.top=0
+    setDeadline(state)
+    if(state.exporting){
+      if(state.mode==='Radiance HDR')state.chunks=[formats.hdrHeader(s.w,s.h)]
+      else if(!state.encoder)state.encoder=formats.png(s.w,s.h,state.mode==='PNG 16-bit'?16:8,state.mode==='Turntable APNG'?state.list.length:1,+$('#fps').value)
+    }
+    state.backend=await lab.hardware.choose(s)
+    if(!live(state))return
+    if(s.studio&&s.properties[3]>.1&&s.caustics&&!s.transparent){
+      const key=JSON.stringify([s.key,s.kind,s.variant,s.iterations,s.material,s.properties,s.power,s.twist])
+      if(cache?.key!==key)cache={key,map:renderer({...s,refH:640}).photons()}
+      s.photonKey=key;state.photons=cache.map
+    }
+    startBand(state)
+  }
+  function startItem(state){runItem(state).catch(e=>fail(state,e))}
+  function sequence(scene,mode){
+    const option=(label,changes)=>({...scene,label,...changes})
+    if(mode==='Material batch')return checks.filter(c=>c.checked).map(c=>option(c.value,{material:c.value,properties:c.value===scene.material?scene.properties:surfaceDefaults[c.value]}))
+    if(mode==='Render passes')return ['Beauty','Depth','Normal','Shadow','Reflection'].map(name=>option(name,{layer:name==='Beauty'?'':name}))
+    if(mode!=='Turntable APNG')return [scene]
+    const n=+$('#frames').value
+    return Array.from({length:n},(_,i)=>{
+      const a=i*2*Math.PI/n,co=Math.cos(a),si=Math.sin(a)
+      const rotate=([x,y,z])=>[x*co+z*si,y,z*co-x*si]
+      const forward=rotate(scene.forward)
+      return option(i,{forward,right:rotate(scene.right),up:rotate(scene.up),eye:add(center,forward,-scene.distance)})
+    })
   }
   function begin(s,exporting=false){
-    const state=active={s,exporting,top:0,pass:0,start:performance.now(),updated:0,name:filename()}
+    const mode=exporting?format.value:'View'
+    const list=sequence(s,mode)
+    if(!list.length){$('#exportInfo').textContent='Select at least one material.';return}
+    const state=active={list,mode,index:0,exporting,files:[],start:performance.now(),updated:0,paused:0,displayed:0,name:filename()}
+    $('#pauseRender').textContent=$('#exportPause').textContent='Pause'
     if(exporting){
       lock(true)
-      if(!+resolution.value&&!s.transparent&&current&&!current.preview&&!current.intermediate){
-        const ready=studio?latest===current&&latest.samples===s.samples:
-          s.samples===1&&!engine.classList.contains('busy')
-        if(ready){
-          encode(surface.hidden?view:surface,state)
-          return
-        }
+      $('#exportText').textContent='Preparing render…'
+      if(mode==='PNG'&&!+resolution.value&&!s.transparent&&current&&!current.preview&&!current.intermediate&&!current.region&&
+          (studio?latest===current&&latest.samples===s.samples:s.samples===1&&!engine.classList.contains('busy'))){
+        ;(surface.hidden?view:surface).toBlob(blob=>{
+          if(!live(state))return
+          if(!blob){fail(state,Error('Could not encode PNG'));return}
+          download(blob,state.name+'.png');cancel();panel.close()
+        })
+        return
       }
-      try{
-        const canvas=state.canvas=makeCanvas()
-        canvas.width=s.w;canvas.height=s.h
-        state.ctx=canvas.getContext('2d')
-        if(!state.ctx)throw Error('Canvas allocation failed')
-      }catch{failed();return}
-    }else status.hidden=s.samples===1
-    progress(state,0,true)
-    try{startBand(state)}catch(error){
-      if(exporting)failed()
-      else{cancel();throw error}
+    }else{
+      status.hidden=s.samples===1
+      $('#progressText').textContent='Preparing render…'
+      $('#renderProgress').value=0
     }
+    startItem(state)
   }
   function exportScene(){
     const s=scene(),long=+resolution.value
@@ -166,23 +256,33 @@ function createOutput(){
     if(long){
       const short=long*9/16
       ;[w,h]=orientation.selectedIndex===0?[long,short]:[short,long]
-      // Keep the complete viewport in a changed aspect ratio.
       s.scale*=Math.max(1,ratio*h/w)
     }
-    return {...s,w,h,refW:w,refH:h,transparent:transparent.checked,samples:+count.value}
+    const transparentPNG=transparent.checked&&format.value!=='Radiance HDR'
+    return {...s,w,h,refW:w,refH:h,transparent:transparentPNG,samples:+count.value}
   }
   function describe(){
     orientation.parentElement.hidden=!+resolution.value
-    const s=exportScene()
-    $('#exportInfo').textContent=s.w+' × '+s.h+' pixels · '+(s.w*s.h*s.samples/1e6).toFixed(1)+' million camera rays. '+
-      (s.transparent?'Only the sculpture is exported. ':'')+
-      (s.samples===1&&s.dof?'Select at least two samples for lens blur.':+resolution.value?'Large exports can take several minutes.':'')
+    const anim=format.value==='Turntable APNG'
+    $('#turntable').hidden=!anim
+    batch.hidden=format.value!=='Material batch'
+    transparent.parentElement.hidden=format.value==='Radiance HDR'
+    const s=exportScene(),n=sequence(s,format.value).length
+    const large=(anim||!batch.hidden)&&n*s.w*s.h>85000000
+    button.disabled=!n
+    $('#exportInfo').textContent=s.w+' × '+s.h+' · '+n+' image'+(n===1?'':'s')+' · '+(n*s.w*s.h*s.samples/1e6).toFixed(1)+'M camera rays maximum. '+
+      (large?'Large in-memory export. Fewer frames or smaller dimensions reduce memory use.':!n?'Select finishes below.':s.transparent?'Sculpture only.':anim?'One full orbit, looping PNG.':s.samples===1&&s.dof?'Select two or more samples for lens blur.':'')
+    button.textContent='Save '+format.value
   }
-  orientation.onchange=resolution.onchange=transparent.onchange=describe
+  count.oninput=()=>{count.sync();describe()}
+  for(const el of [orientation,resolution,transparent,$('#frames')])el.onchange=describe
+  format.onchange=()=>{
+    if(format.value==='Turntable APNG'){resolution.value='640';count.value=1;count.sync()}
+    describe()
+  }
   button.onclick=()=>{
     clearTimeout(timer);cancelAnimationFrame(frame);frame=0;job=null
-    cancel()
-    begin(exportScene(),true)
+    cancel();begin(exportScene(),true)
   }
   panel.onclose=()=>{
     if(active?.exporting)cancel()
@@ -192,8 +292,11 @@ function createOutput(){
     editor.arm(false)
     if(autoZoom)setAuto(false)
     if(spin.checked){spin.checked=false;request()}
-    count.value=studio?scene().samples:1
+    for(const option of format.options)option.disabled=!studio&&['PNG 16-bit','Radiance HDR','Render passes'].includes(option.value)
+    if(format.selectedOptions[0].disabled)format.selectedIndex=0
+    count.value=studio&&format.value!=='Turntable APNG'?scene().samples:1
+    if(!checks.some(c=>c.checked))checks.find(c=>c.value===material).checked=true
     count.sync();describe();panel.showModal()
   }
-  return {open,begin,cancel,get exporting(){return !!active?.exporting}}
+  return {open,begin,cancel,get exporting(){return !!active?.exporting},get active(){return !!active}}
 }

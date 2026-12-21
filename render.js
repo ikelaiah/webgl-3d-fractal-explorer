@@ -108,6 +108,7 @@ function gasketSpheres(iterations,variant){
       return true
     })
     gasketSpheres.data=new Float32Array(balls.flat())
+    gasketSpheres.cells=[]
     gasketSpheres.limit=limit
     gasketSpheres.variant=variant
   }
@@ -119,6 +120,15 @@ function mandelboxSettings(variant){
   return [[2,6.1,.25],[2.8,4.9,.25],[-2.2,2.24,.4]][variant]
 }
 
+// Conservative radial limits. Rotating a sample about Y preserves its radius.
+// Keep unbounded folds and precision picking on the original march.
+function marchRadius(s){
+  if(!s.studio||s.sample)return 0
+  if(s.kind===0)return s.power>=5?1.43:2.12
+  if(s.kind===7)return s.variant===2?2.05:2.42
+  return [0,1.45,1.6,1.54,1.9,1.26,1.39,0,1.8,1.55,0,1.55,2.5,1.54,0][s.kind]||0
+}
+
 // Workers and main-thread picking share the same distance field.
 function renderer(s) {
   const {studio,lift=0,variant,twist,julia,kind,power,iterations,eye,forward,right,up,scale,palette,light,w,h,refH=h,offsetX=0,offsetY=0,thumb}=s
@@ -126,6 +136,7 @@ function renderer(s) {
   const look=appearance(s)
   const {finish,id,sharpness}=look
   const balls=kind===6?gasketSpheres(iterations,variant):null
+  const cells=balls?.length>=64?gasketSpheres.cells:null
   const box=kind===7?mandelboxSettings(variant):null
   let trap
   // Rotate the sample around Y and compensate for stretching in the distance bound.
@@ -325,10 +336,31 @@ function renderer(s) {
       if(a<c){t=a;a=c;c=t}
       if(b<c){t=b;b=c;c=t}
       if(x*y*z<0)c=-c
+      // Cache a conservative nearest-sphere list in each folded grid cell.
+      // Distances are 1-Lipschitz, so any competitor more than a full
+      // diagonal behind the center winner cannot be nearer in this cell.
+      let candidates=balls
+      if(cells){
+        const u=Math.floor(a*16),v=Math.floor(b*16),w=Math.floor(c*16)
+        const key=u*1024+v*32+w+16
+        if(!cells[key]){
+          const distances=[],list=[]
+          let best=Infinity
+          for(let i=0;i<balls.length;i+=4){
+            const dx=(u+.5)/16-balls[i],dy=(v+.5)/16-balls[i+1],dz=(w+.5)/16-balls[i+2]
+            const value=sqrt(dx*dx+dy*dy+dz*dz)-balls[i+3]
+            best=min(best,value);distances.push(value)
+          }
+          for(let i=0;i<balls.length;i+=4)if(distances[i/4]<=best+.108254)
+            list.push(balls[i],balls[i+1],balls[i+2],balls[i+3])
+          cells[key]=new Float32Array(list)
+        }
+        candidates=cells[key]
+      }
       let nearest=Infinity
-      for(let i=0;i<balls.length;i+=4){
-        const dx=a-balls[i],dy=b-balls[i+1],dz=c-balls[i+2]
-        const radius=balls[i+3],squared=dx*dx+dy*dy+dz*dz
+      for(let i=0;i<candidates.length;i+=4){
+        const dx=a-candidates[i],dy=b-candidates[i+1],dz=c-candidates[i+2]
+        const radius=candidates[i+3],squared=dx*dx+dy*dy+dz*dz
         if(squared<(nearest+radius)**2){
           nearest=sqrt(squared)-radius
           trap=radius*1.8
@@ -431,10 +463,20 @@ function renderer(s) {
     let n=sqrt(x*x+y*y+z*z)
     return [x/n,y/n,z/n]
   }
+  const radiusLimit=marchRadius(s)
   let clearance
   function trace(dir,picking=false,origin=eye,end=8){
     clearance=1
     let t=0
+    if(!picking&&radiusLimit){
+      const projection=origin[0]*dir[0]+origin[1]*dir[1]+origin[2]*dir[2]
+      const disc=projection*projection+radiusLimit*radiusLimit-origin[0]**2-origin[1]**2-origin[2]**2
+      if(disc<0)return
+      const half=sqrt(disc)
+      t=max(0,-projection-half)
+      end=min(end,half-projection)
+      if(t>end)return
+    }
     for(let i=0;i<(picking?450:180);i++){
       let x=origin[0]+t*dir[0],y=origin[1]+t*dir[1],z=origin[2]+t*dir[2]
       let e=max(2e-14,(t+.015*s.distance)*(picking?1e-8:.46*scale/refH))
@@ -444,7 +486,7 @@ function renderer(s) {
       let dist=field(x,y,z,picking)
       if(dist<e)return [x,y,z,e,trap,i,t]
       if(id==='neon')clearance=min(clearance,dist)
-      t+=dist*.85
+      t+=dist*(!picking&&kind===6&&!twist?.99:.85)
       if(t>end)break
     }
   }

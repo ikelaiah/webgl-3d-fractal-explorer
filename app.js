@@ -48,6 +48,7 @@ const neutral=themes.findIndex(([name])=>name==='Neutral')
 let material='classic'
 const julias=[[-.2,.7,0,0],[-.65,.32,.28,.12],[-.54,-.48,.21,.23]]
 let variant=0,targetYaw,targetPitch,targetZoom
+const policy=rendererPolicy(navigator,location.search)
 const view=$('#view'),ctx=view.getContext('2d'),spin=$('#spin'),engine=$('#engine')
 const auto=$('#auto'),speed=$('#speed')
 let autoZoom=false,studio=false
@@ -175,9 +176,9 @@ function showBackground(){
   sky[0].parentElement.firstChild.textContent=background.value==='Solid'?'Color':'Top'
 }
 background.onchange=()=>{showBackground();editLighting()}
-let editor
+let editor,lab
 function applyPreset(name){
-  editor?.resetSet()
+  editor?.resetSet();lab?.resetLights()
   preset.value=name
   for(const {input,get} of bindings){
     input.value=get(presets[name])
@@ -188,6 +189,7 @@ function applyPreset(name){
 }
 applyPreset('Product photography')
 editor=createStudioControls()
+lab=createLab()
 editor.mode(false)
 preset.onchange=()=>{applyPreset(preset.value);request()}
 $('#resetLights').onclick=()=>{applyPreset('Product photography');request()}
@@ -232,7 +234,7 @@ twist.oninput=()=>{
 twist.ondblclick=()=>{twist.value=0;twist.oninput()}
 const add=(a,b,t)=>a.map((x,i)=>x+b[i]*t)
 function scene(){
-  const lighting=studio?{...studioSettings(),...editor.snapshot()}:{}
+  const lighting=studio?{...studioSettings(),...editor.snapshot(),...lab.snapshot()}:{}
   // Keep the studio camera above its floor without limiting close orbits.
   if(studio){
     const limit=Math.asin(Math.max(-1,Math.min(1,(.1-lighting.height-center[1])/distance)))
@@ -245,7 +247,7 @@ function scene(){
   const compact=view.clientHeight<560
   const width=shapes[kind].width
   const shift=(studio ? .078 : 0)+(compact ? .045 : 0)
-  return {studio,material,...lighting,lift:shift/zoom,key:[studio,kind,variant,twist.value,power.value,detail.value,light.value,material,theme,JSON.stringify(lighting)].join('/'),variant,julia:julias[variant],twist:+twist.value*Math.PI/180,forward,right,up,distance,eye:add(center,forward,-distance),kind,power:+power.value,iterations:+detail.value+Math.floor(Math.log2(zoom)*(kind===0?2:1)),
+  return {studio,material,...lighting,magnification:zoom,lift:shift/zoom,key:[studio,kind,variant,twist.value,power.value,detail.value,light.value,material,theme,JSON.stringify(lighting)].join('/'),variant,julia:julias[variant],twist:+twist.value*Math.PI/180,forward,right,up,distance,eye:add(center,forward,-distance),kind,power:+power.value,iterations:+detail.value+Math.floor(Math.log2(zoom)*(kind===0?2:1)),
     scale:Math.max(studio?1.12:.87,Math.min(1.36,(studio?570:480)/view.clientHeight),width,width/aspect)*(studio?32/lighting.focal:1),light:light.value/100,
     palette:themes[theme].slice(1).map(c=>c.slice(1).match(/../g).map(v=>parseInt(v,16)))}
 }
@@ -283,6 +285,21 @@ function choose(i){
   $('#variant').replaceChildren(...shapes[i].variants.map((v,j)=>new Option(v,j)))
 }
 $('#variant').onchange=e=>{variant=+e.target.value;home();e.target.blur();request()}
+// Build the controls immediately. Yield between thumbnail strips so that
+// the first viewport render and input can proceed while the gallery fills.
+const thumbnails=[]
+function fillGallery(){
+  const item=thumbnails[0]
+  if(!item)return
+  const {canvas,s}=item
+  item.render??=renderer(s)
+  const end=Math.min(s.h,item.row+8)
+  const pixels=item.render.tile(item.row,end)
+  canvas.getContext('2d').putImageData(new ImageData(pixels,s.w),0,item.row)
+  item.row=end
+  if(end===s.h)thumbnails.shift()
+  if(thumbnails.length)setTimeout(fillGallery,0)
+}
 shapes.forEach(({name,width},i)=>{
   const b=document.createElement('button'),c=makeCanvas()
   b.title=name
@@ -292,8 +309,7 @@ shapes.forEach(({name,width},i)=>{
   b.append(c,caption);$('#shapes').append(b)
   kind=i;home()
   c.width=104;c.height=78
-  let pixels=renderer({...scene(),w:104,h:78,scale:Math.max(.79,width-.04),lift:0,thumb:true,iterations:9,palette:[[69,91,105],[174,193,203],[234,242,242]]}).tile(0,78)
-  c.getContext('2d').putImageData(new ImageData(pixels,104),0,0)
+  thumbnails.push({canvas:c,row:0,s:{...scene(),w:104,h:78,scale:Math.max(.79,width-.04),lift:0,thumb:true,iterations:9,palette:[[69,91,105],[174,193,203],[234,242,242]]}})
   b.onclick=()=>{
     choose(i);request()
   }
@@ -319,8 +335,7 @@ for(const [id,finish] of Object.entries(materials)){
   const color=id==='neon'?[46,233,203]:[255,255,255]
   const sample={...scene(),material:id,properties:surfaceDefaults[id],sample:true,studio:true,eye:[0,0,3.85],forward:[0,0,-1],
     right:[1,0,0],up:[0,1,0],w:72,h:72,scale:.62,lift:0,palette:[color,color,color]}
-  const pixels=renderer(sample).tile(0,72)
-  c.getContext('2d').putImageData(new ImageData(pixels,72),0,0)
+  thumbnails.push({canvas:c,row:0,s:sample})
   b.append(c,finish.name)
   b.onclick=()=>{
     if(previousLook)previousLook.material=id
@@ -336,58 +351,126 @@ const surface=makeCanvas()
 surface.id='webgl'
 surface.hidden=true
 view.after(surface)
-let gpu,manual=false
+let gpu,manual=true,driverBlocked=false
 function init(){
-  try{gpu=createGPU(surface)}catch(e){console.warn(e.message)}
+  if(policy.forcedCPU||gpu)return
+  try{gpu=createGPU(surface)}catch(e){console.warn('WebGL unavailable',e.message)}
 }
 function updateEngine(){
-  engine.disabled=!gpu
-  engine.title=!gpu?'WebGL 2 unavailable':manual?'Use WebGL 2':'Use CPU rendering'
+  engine.disabled=policy.forcedCPU&&!studio
+  engine.title=studio?'Render settings':policy.forcedCPU?'CPU forced by URL':manual?'Enable WebGL 2':'Use CPU rendering'
   engine.setAttribute('aria-pressed',manual)
 }
-// A failing graphics driver can lose the context repeatedly. Let the user opt back in.
-surface.addEventListener('webglcontextlost',e=>{
-  e.preventDefault()
+function blockDriver(){
   gpu=null
+  driverBlocked=true
   manual=true
   surface.hidden=true
   updateEngine()
   request()
+}
+// Never recompile a failed shader automatically when the context comes back.
+surface.addEventListener('webglcontextlost',e=>{
+  e.preventDefault()
+  blockDriver()
 })
-surface.addEventListener('webglcontextrestored',()=>{
+if(policy.allows('Auto')){
   init()
-  updateEngine()
-})
-if(new URLSearchParams(location.search).get('renderer')!=='cpu')init()
-manual=!gpu||gpu.software
+  manual=!gpu||gpu.software
+}
 updateEngine()
-const workerData='const materials='+JSON.stringify(materials)+',surfaceDefaults='+JSON.stringify(surfaceDefaults)+',studios='+JSON.stringify(studios)+'\n'
-const workerURL=URL.createObjectURL(new Blob([workerData,develop.toString(),'\n',studioRenderer.toString(),'\n',appearance.toString(),'\n',mandelboxSettings.toString(),'\n',gasketSpheres.toString(),'\n',renderer.toString(),`
-onmessage=({data:{id,s,start,end}})=>{
- const depth=new Float32Array(s.w*(end-start))
- const render=renderer(s)
- const pixels=s.linear?render.linearTile(start,end,depth):render.tile(start,end,depth)
- postMessage({id,start,pixels,depth},[pixels.buffer,depth.buffer])
-}`],{type:'text/javascript'}))
+function renderTile({id,s,start,end,mask,guide}){
+  const depth=new Float32Array(s.w*(end-start))
+  const render=renderer(s)
+  const guides=guide?new Float32Array(depth.length*4):null
+  const pixels=s.linear?render.linearTile(start,end,depth,guides,mask):render.tile(start,end,depth)
+  return {id,start,pixels,depth,guides}
+}
+function workerSource(){
+  const constants='const materials='+JSON.stringify(materials)+',surfaceDefaults='+JSON.stringify(surfaceDefaults)+',studios='+JSON.stringify(studios)
+  const functions=[marchRadius,develop,studioRenderer,appearance,mandelboxSettings,gasketSpheres,renderer,renderTile]
+  return new Blob([constants,'\n',functions.join('\n'),`
+let map,lightMap
+onmessage=({data})=>{
+ const {s,updateHDR,updatePhotons}=data
+ if(updateHDR)map=updateHDR
+ if(updatePhotons)lightMap=updatePhotons
+ if(s.hdrId)s.hdr=map
+ if(s.photonKey)s.photons=lightMap
+ const result=renderTile(data)
+ const {pixels,depth,guides}=result
+ postMessage(result,[pixels.buffer,depth.buffer,...(guides?[guides.buffer]:[])])
+}`],{type:'text/javascript'})
+}
 const pool=[]
 const threads=Math.min(12,Math.max(2,(navigator.hardwareConcurrency||4)-1))
 const motion=createMotionBuffer(view,ctx)
 let job,serial=0,frame,timer,lastTick=0,current
+const library=createLibrary()
 const output=createOutput()
 let cpuPixels=16000,gpuPixels=650000,phase=0
-function dispatch(worker){
-  if(worker.busy||!job||job.next>=job.to)return
-  const {id,s,next:start}=job
-  const rows=s.preview?Math.ceil(s.h/(2*threads)):Math.max(1,Math.floor(1800/s.w))
-  const end=job.next=Math.min(start+rows,job.to)
-  worker.busy=true
-  worker.postMessage({id,s,start,end})
+let localOnly=false
+function cpuLabel(load=1){
+  return localOnly?'CPU · single thread':'CPU · '+Math.max(1,Math.round(threads*load))+' workers'
 }
-function receive({data:{id,start,pixels,depth}}){
-  this.busy=false
+// A host policy may refuse blob workers synchronously or report an error
+// after tiles have been assigned. Keep completed samples and requeue only
+// the unfinished tiles from the current job.
+function useLocalCPU(error){
+  if(localOnly)return
+  localOnly=true
+  console.warn('Workers unavailable, using the main thread',error.message||error.type)
+  for(const worker of pool.splice(0)){
+    worker.onmessage=worker.onerror=worker.onmessageerror=null
+    worker.terminate()
+    if(job&&worker.pending?.id===job.id)job.tiles.push(worker.pending.start)
+  }
+  const local={index:0,postMessage(task){
+    const {s}=task
+    task.s={...s,hdr:panoramas.get(s.hdrId),photons:job.photons}
+    setTimeout(()=>{
+      if(job?.id===task.id)receive.call(local,{data:renderTile(task)})
+      else{local.pending=null;dispatch(local)}
+    },0)
+  }}
+  pool.push(local)
+  if(job){
+    engine.textContent=cpuLabel()
+    dispatch(local)
+  }
+}
+function startWorkers(){
+  let url
+  try{
+    url=URL.createObjectURL(workerSource())
+    while(pool.length<threads){
+      const worker=new Worker(url)
+      worker.index=pool.length
+      pool.push(worker)
+      worker.onmessage=receive
+      worker.onerror=worker.onmessageerror=e=>{e.preventDefault();useLocalCPU(e)}
+    }
+  }catch(error){useLocalCPU(error)}
+  finally{if(url)URL.revokeObjectURL(url)}
+}
+function dispatch(worker){
+  if(worker.pending||!job||job.paused||worker.index>=job.limit||!job.tiles.length)return
+  const {id,s}=job
+  const start=job.tiles.pop(),end=Math.min(start+job.rows,job.to)
+  const mask=job.mask?.slice((start-job.from)*s.w,(end-job.from)*s.w)
+  const updateHDR=s.hdrId&&worker.hdrId!==s.hdrId?panoramas.get(s.hdrId):null
+  const updatePhotons=s.photonKey&&worker.photonKey!==s.photonKey?job.photons:null
+  if(updateHDR)worker.hdrId=s.hdrId
+  if(updatePhotons)worker.photonKey=s.photonKey
+  worker.pending={id,start}
+  try{worker.postMessage({id,s,start,end,mask,guide:job.guide,updateHDR,updatePhotons})}
+  catch(error){useLocalCPU(error)}
+}
+function receive({data:{id,start,pixels,depth,guides}}){
+  this.pending=null
   if(job?.id===id){
     const pos=(start-job.from)*job.s.w
-    if(job.tile)job.tile(pixels,pos*4)
+    if(job.tile)job.tile(pixels,pos*4,guides)
     else job.pixels.set(pixels,pos*4)
     job.depths?.set(depth,pos)
     job.done+=depth.length
@@ -400,19 +483,29 @@ function receive({data:{id,start,pixels,depth}}){
   }
   dispatch(this)
 }
-function cpu(s,{from=0,to=s.h,update,tile,exporting=false,finish:complete=finish}={}){
-  while(pool.length<threads){
-    const worker=new Worker(workerURL)
-    pool.push(worker)
-    worker.onmessage=receive
-  }
+function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,finish:complete=finish}={}){
+  if(!pool.length)startWorkers()
   const n=s.w*(to-from)
-  job={s,id:++serial,started:performance.now(),next:from,from,to,done:0,update,tile,total:n,finish:complete,
+  const limit=Math.max(1,Math.round(threads*(s.load||1)))
+  const rows=localOnly?Math.max(1,Math.floor(1536/s.w)):s.preview?Math.ceil(s.h/(2*limit)):Math.max(1,Math.floor(4096/s.w))
+  const tiles=[]
+  let total=0
+  for(let start=from;start<to;start+=rows){
+    const end=Math.min(start+rows,to)
+    if(mask&&!mask.subarray((start-from)*s.w,(end-from)*s.w).includes(1))continue
+    tiles.push(start);total+=(end-start)*s.w
+  }
+  const center=(from+to)/2
+  tiles.sort((a,b)=>Math.abs(b-center)-Math.abs(a-center))
+  job={s,id:++serial,started:performance.now(),tiles,rows,from,to,done:0,update,tile,total,finish:complete,mask,guide,photons,limit,
     pixels:tile?null:new Uint8ClampedArray(n*4),depths:exporting?null:new Float32Array(n)}
-  pool.forEach(dispatch)
+  if(!total){
+    const empty=job;job=null;complete(empty)
+  }else pool.forEach(dispatch)
 }
 function publish(ready){
   const {s,pixels}=ready
+  if(s.region){lab.publishRegion(s,pixels);return}
   if(!s.ortho)motion.remember({s,pixels,depths:ready.depths})
   if(view.width!==s.w)view.width=s.w
   if(view.height!==s.h)view.height=s.h
@@ -451,6 +544,7 @@ function tick(now){
   frame=0
   const elapsed=lastTick?now-lastTick:16
   const dt=Math.max(1,Math.min(100,elapsed))
+  if(lastTick)lab.timing(elapsed)
   if(lastTick&&gpu&&!manual&&zoom<800){
     if(elapsed>27)gpuPixels=Math.max(gpu.software?24000:220000,gpuPixels*.82)
     else if(elapsed<19)gpuPixels=Math.min(1650000,gpuPixels*1.05)
@@ -475,9 +569,10 @@ function tick(now){
 }
 function draw(preview,intermediate=false){
   const s=scene(),w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
-  const useGPU=gpu&&!manual&&zoom<800&&(!studio||(preview&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
+  const previewGL=s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)&&!policy.windows)
+  const useGPU=gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:(preview&&previewGL&&!s.hdrId&&!s.imperfection&&!s.anisotropy&&!s.film&&s.reflectPower===1&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
   const full=Math.min(devicePixelRatio,Math.sqrt((useGPU?3500000:1600000)/(w*h)))
-  const budget=preview?(useGPU?gpuPixels:cpuPixels):intermediate?150000:Infinity
+  const budget=preview?(useGPU?gpuPixels:cpuPixels)*(s.load||1):intermediate?150000:Infinity
   const pixels=preview?2**(Math.round(Math.log2(budget)*2)/2):budget
   const ratio=Math.min(full,Math.sqrt(pixels/(w*h)))
   // The geometry threshold and all lighting distances depend on final resolution only.
@@ -485,17 +580,23 @@ function draw(preview,intermediate=false){
     refW:Math.max(1,Math.round(w*full)),refH:Math.max(1,Math.round(h*full)),
     preview,intermediate,cpu:!useGPU,offsetX:0,offsetY:0})
   if(studio&&(preview||intermediate)){
-    s.level=0;s.samples=1;s.bloom=0
+    s.level=0;s.bounces=0;s.samples=1;s.bloom=0
   }
+  lab.crop(s)
   current=s
   const value=(zoom<100?zoom.toFixed(2):Math.round(zoom).toLocaleString('en-US'))+'×'
   if($('#factor').value!==value)$('#factor').value=value
-  const label=useGPU?(gpu.software?'WebGL 2 · Software':'WebGL 2 · GPU'):'CPU · '+threads+' workers'
+  const label=useGPU?(gpu.software?'WebGL 2 · Software':'WebGL 2 · GPU'):cpuLabel(s.load)
   if(engine.textContent!==label)engine.textContent=label
   engine.classList.add('busy')
   if(useGPU){
     job=null
-    gpu(s);surface.hidden=false
+    try{gpu(s)}catch(e){
+      console.warn('WebGL draw failed',e.message)
+      blockDriver()
+      return
+    }
+    surface.hidden=false
     if(!preview)engine.classList.remove('busy')
   }else{
     if(job&&job.s.key!==s.key)job=null
@@ -522,7 +623,9 @@ function request(){
 document.addEventListener('visibilitychange',()=>{lastTick=0})
 function setStudio(enabled){
   studio=enabled
+  updateEngine()
   editor.mode(studio)
+  lab.show()
   $('#normalLight').hidden=studio
   $('#studioLights').hidden=!studio
   document.body.classList.toggle('studio',studio)
@@ -532,7 +635,12 @@ function setStudio(enabled){
 on('normal',()=>setStudio(false))
 on('studio',()=>setStudio(true))
 engine.onclick=()=>{
-  manual=!manual
+  if(studio){$('#renderButton').click();return}
+  if(manual){
+    driverBlocked=false
+    init()
+    manual=!gpu
+  }else manual=true
   updateEngine()
   request()
 }
@@ -576,6 +684,12 @@ function magnify(amount,x=view.clientWidth/2,y=view.clientHeight/2,focus=false){
 }
 function advanceZoom(next){
   if(next<zoom){
+    // Imported camera poses have no cursor path to retrace.
+    if(!historyStack.length){
+      const radius=Math.min(3.85,distance*zoom/next)
+      if(next===1)center=[0,0,0]
+      distance=radius
+    }
     // Retrace the cursor-anchored path continuously, including partial steps.
     while(historyStack.length&&historyStack.at(-1).zoom>=next){
       const last=historyStack.pop()
@@ -661,3 +775,4 @@ window.onkeydown=e=>{
   if(action){e.preventDefault();action()}
 }
 window.onresize=request
+setTimeout(fillGallery,0)

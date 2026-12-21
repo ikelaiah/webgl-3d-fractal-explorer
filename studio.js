@@ -24,9 +24,10 @@ const studios={
 
 // Accumulate radiance before the display transform. Blur only the bright pass,
 // keeping alpha separate so transparent exports have clean antialiased edges.
-function develop(s,buffer,count=1){
+function develop(s,buffer,count=1,bits=8){
   const {w,h,exposure=0,contrast=1,temperature=6500,vignette=0,bloom=0}=s
-  const out=new Uint8ClampedArray(buffer.length)
+  const limit=bits===16?65535:255
+  const out=bits===16?new Uint16Array(buffer.length):new Uint8ClampedArray(buffer.length)
   const white=(temperature-6500)/4000
   const power=2**exposure
   const gains=[power*2**(.57*white),power*2**(-.1*Math.abs(white)),power*2**(-.64*white)]
@@ -61,16 +62,16 @@ function develop(s,buffer,count=1){
   for(let j=0;j<buffer.length;j+=4){
     const alpha=buffer[j+3]
     if(!alpha)continue
-    const i=j/4,u=(i%w+.5)/w-.5,v=((s.bandStart||0)+Math.floor(i/w)+.5)/h-.5
+    const i=j/4,u=((s.left||0)+i%w+.5)/(s.frameWidth||w)-.5,v=((s.top||0)+(s.bandStart||0)+Math.floor(i/w)+.5)/(s.frameHeight||h)-.5
     const falloff=1-vignette*Math.min(1,2.2*(u*u+v*v))
     for(let c=0;c<3;c++){
       const value=buffer[j+c]/alpha+(blur?blur[3*i+c]*bloom:0)
       const x=Math.max(0,value*gains[c]*falloff)
       // Narkowicz fit of the ACES filmic curve, followed by display gamma.
       const y=s.filmic===false?x:x*(2.51*x+.03)/(x*(2.43*x+.59)+.14)
-      out[j+c]=255*((Math.pow(y,1/2.2)-.5)*contrast+.5)
+      out[j+c]=Math.round(limit*Math.max(0,Math.min(1,(Math.pow(y,1/2.2)-.5)*contrast+.5)))
     }
-    out[j+3]=255*alpha/count
+    out[j+3]=Math.round(limit*alpha/count)
   }
   return out
 }
@@ -80,10 +81,10 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
   const {eye,forward,right,up,scale,distance,w,h,refH=h,lift=0,palette,level=0,pass=0}=s
   const {id,finish,sources,colors,floor,top,bottom,reflection,occlusion}=look
   const [rough,metal,specular,transmission,ior,texture,coat,emission,scatter]=s.properties
-  const env=studios[s.environment]||studios['Infinity studio']
+  const env=s.hdr||studios[s.environment]||studios['Infinity studio']
   const rotation=(s.rotation||0)*PI/180,envPower=s.envPower??1
   const progressive=!s.preview&&(s.samples||1)>1
-  const maxBounce=s.preview?0:level===3?3:level===2?1:0
+  const maxBounce=s.preview?0:Math.min(12,s.bounces??(level===3?3:level===2?1:0))
   const clamp=x=>max(0,min(1,x))
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
   const add=(a,b,t)=>[a[0]+t*b[0],a[1]+t*b[1],a[2]+t*b[2]]
@@ -101,11 +102,59 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     return (sqrt(b*b+.56*a*y)-b)/(2*a)
   }
   const skyA=top.map(decode),skyB=bottom.map(decode)
+  const tilt=(s.elevation||0)*PI/180
+  const ca=cos(rotation),sa=sin(rotation),ce=cos(tilt),se=sin(tilt)
+  const rotate=d=>[ca*d[0]+sa*d[2],ce*d[1]+se*(sa*d[0]-ca*d[2]),se*d[1]+ce*(ca*d[2]-sa*d[0])]
+  const unrotate=d=>[ca*d[0]+sa*(se*d[1]-ce*d[2]),ce*d[1]+se*d[2],sa*d[0]+ca*(ce*d[2]-se*d[1])]
+  function panorama(d,r){
+    const [x,y,z]=rotate(d),levels=env.levels
+    const map=levels[min(levels.length-1,Math.round(max(r*r,s.hdrBlur||0)*(levels.length-1)))]
+    const {width,height,data}=map
+    const u=width*frac(.5+atan2(x,z)/(2*PI))-.5,v=clamp(Math.acos(max(-1,min(1,y)))/PI)*(height-1)
+    const a=Math.floor(u),b=Math.floor(v),f=u-a,g=v-b
+    const i=3*(b*width+(a+width)%width),j=3*(b*width+(a+1)%width),step=b+1<height?width*3:0
+    const value=[]
+    for(let c=0;c<3;c++)value.push(env.gain*envPower*((1-g)*((1-f)*data[i+c]+f*data[j+c])+g*((1-f)*data[i+c+step]+f*data[j+c+step])))
+    return value
+  }
+  // One-sample balance heuristic between luminance-weighted environment
+  // directions and the cosine-weighted hemisphere of the surface.
+  function irradiance(p,n,e){
+    const {width,height,data}=env.levels[0]
+    let l,k
+    if(random()<.5){
+      let low=0,high=env.cdf.length-1
+      const u=random()
+      while(low<high){
+        const mid=(low+high)>>1
+        if(env.cdf[mid]<u)low=mid+1
+        else high=mid
+      }
+      k=low
+      const a=2*PI*((k%width+random())/width-.5),b=PI*(Math.floor(k/width)+random())/height
+      l=unrotate([sin(a)*sin(b),cos(b),cos(a)*sin(b)])
+    }else{
+      const [u,v]=basis(n),[a,b]=disk()
+      l=add(add(add([0,0,0],u,a),v,b),n,sqrt(max(0,1-a*a-b*b)))
+      const d=rotate(l)
+      k=Math.floor(frac(.5+atan2(d[0],d[2])/(2*PI))*width)+width*min(height-1,Math.floor(Math.acos(max(-1,min(1,d[1])))/PI*height))
+    }
+    const pdf=max(0,dot(n,l))/PI
+    if(!pdf)return [0,0,0]
+    const start=add(p,n,2*e)
+    const vis=visibility(...start,...l,8,e,true)
+    const i=k*3,lum=.213*data[i]+.715*data[i+1]+.072*data[i+2]+1e-6
+    const envPDF=lum*width*height/(2*PI*PI*env.total)
+    const factor=2*pdf*env.gain*envPower*vis/(pdf+envPDF)
+    return [data[i]*factor,data[i+1]*factor,data[i+2]*factor]
+  }
   function sky(d){
+    if(s.hdr&&s.showHDR)return panorama(d,0)
     const t=clamp(.38-1.45*d[1])
     return skyA.map((a,c)=>a+(skyB[c]-a)*t)
   }
   function environment(d,r){
+    if(s.hdr)return panorama(d,r).map(x=>x*(s.reflectPower??1))
     const a=atan2(d[0],d[2])+rotation
     const value=env.ambient.map((x,c)=>x*(.23+.52*max(0,d[1]))+skyB[c]*.34*max(0,-d[1]))
     const blur=.018+r*r*.92
@@ -118,7 +167,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       for(let c=0;c<3;c++)value[c]+=gain*panel[c+4]
     }
     // Approximate the wider reflection lobe by mixing in the room average.
-    for(let c=0;c<3;c++)value[c]=envPower*(value[c]*(1-.72*r)+env.ambient[c]*r*1.35)
+    for(let c=0;c<3;c++)value[c]=(s.reflectPower??1)*envPower*(value[c]*(1-.72*r)+env.ambient[c]*r*1.35)
     return value
   }
   // Pixel-local random streams make sampling independent of tile order and worker count.
@@ -196,7 +245,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     return limit
   }
   // GGX microfacet distribution, Schlick Fresnel and Smith masking.
-  function direct(p,n,d,e,albedo,f0,r,baseWeight,clear,sss,thickness,ground){
+  function direct(p,n,d,e,albedo,f0,r,baseWeight,clear,sss,thickness,ground,secondary=false){
     const out=[0,0,0],nv=max(.001,-dot(n,d)),start=add(p,n,e*2)
     for(const {src,color,axes,size,u,v} of emitters){
       if(!src[3])continue
@@ -210,6 +259,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       const nl=dot(n,l),lambert=max(0,(nl+.42*sss)/(1+.42*sss))
       if(!lambert&&!sss)continue
       const visible=lambert>0&&plinth(start,l,range)===range?visibility(...start,...l,range,e,progressive&&s.softness===0):0
+      if(s.layer==='Shadow'&&!secondary)shadowLayer=max(shadowLayer,(1-visible)*lambert)
       const flux=src[3]/r2
       const wrap=sss*exp(-thickness*4)*(.16+.84*max(0,-nl))*.48
       const diffuse=baseWeight*(lambert*visible+wrap)/PI
@@ -219,7 +269,11 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
         const nh=clamp(dot(n,half)),vh=clamp(dot(l,half))
         f=(1-vh)**5
         const a2=max(.00004,r**4+(progressive?.025:.05)*size*size/r2)
-        const den=nh*nh*(a2-1)+1
+        let den=nh*nh*(a2-1)+1
+        if(s.anisotropy){
+          const [u,v]=basis(n),stretch=1+4*s.anisotropy
+          den=a2*nh*nh+(dot(u,half)/stretch)**2+(dot(v,half)*stretch)**2
+        }
         const k=(r+1)**2/8
         const smith=nl/((nv*(1-k)+k)*(nl*(1-k)+k))
         spec=visible*a2*smith/(4*PI*den*den)
@@ -227,6 +281,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       }
       for(let c=0;c<3;c++){
         const fresnel=f0[c]+(1-f0[c])*f
+        if(ground&&transmission>.1&&visible<1)out[c]+=flux*color[c]*transmission*(1-visible)*finish.tint[c]*albedo[c]*lambert*.21
         out[c]+=color[c]*flux*(albedo[c]*(1-f0[c])*diffuse+spec*fresnel+coatSpec)
       }
     }
@@ -239,32 +294,74 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
   }
   // Signed fields support a second interface. Many escape-time estimators
   // only return nonnegative distances. Treat those as thin dielectric shells.
-  function transmit(p,n,d,e,depth){
-    let inside=refract(d,n,1/ior)
-    if(progressive&&rough>.08){
-      const [x,y]=disk(),[u,v]=basis(inside)
-      inside=norm(add(add(inside,u,x*rough*rough),v,y*rough*rough))
+  // Search for a signed-field exit, staying in the medium on total internal reflection.
+  function interfacePath(p,n,d,e,index,blur){
+    let dir=refract(d,n,1/index)
+    if(blur&&rough>.08){
+      const [x,y]=disk(),[u,v]=basis(dir)
+      dir=norm(add(add(dir,u,x*rough*rough),v,y*rough*rough))
     }
-    let q=add(p,inside,e*5),sd=field(...q),length=e*5
-    if(sd<0&&!s.preview){
-      for(let i=0;i<28&&length<3;i++){
+    let q=add(p,dir,e*5),sd=field(...q),length=e*5
+    if(sd>=0||s.preview)return {dir,length:.17}
+    for(let bounce=0;bounce<6;bounce++){
+      for(let i=0;i<40&&length<7;i++){
         const step=max(e,-sd)
-        q=add(q,inside,step);length+=step
+        q=add(q,dir,step);length+=step
         sd=field(...q)
         if(sd>=-e){
           const back=normal(q,e).map(x=>-x)
-          const exit=refract(inside,back,ior)
-          if(dot(exit,back)<0){
-            const origin=add(q,back,-4*e)
-            if(depth<maxBounce)return radiance(origin,exit,depth+1)
-            return environment(exit,rough).map((v,c)=>v*.53+sky(exit)[c]*.72)
-          }
+          dir=refract(dir,back,index)
+          if(dot(dir,back)<0)return {origin:add(q,back,-4*e),dir,length}
+          q=add(q,back,4*e);sd=field(...q)
           break
         }
       }
     }
-    const bg=sky(inside),envLight=environment(inside,rough)
-    return bg.map((v,c)=>v*.68+.53*envLight[c])
+    return {dir,length}
+  }
+  function transmit(p,n,d,e,depth){
+    const split=depth===0&&!s.preview&&s.dispersion
+    const transport=(index)=>{
+      const {dir,length,origin}=interfacePath(p,n,d,e,index,progressive)
+      let rgb
+      if(origin&&depth<min(maxBounce,3))rgb=radiance(origin,dir,depth+1)
+      else{
+        const bg=sky(dir),envLight=environment(dir,rough)
+        rgb=bg.map((v,c)=>v*.68+.53*envLight[c])
+      }
+      return rgb.map((v,c)=>v*exp(-(s.absorption||0)*length*(1.06-finish.tint[c])))
+    }
+    if(split)return [-1,0,1].map((k,c)=>transport(max(1,ior+k*split*.075))[c])
+    return transport(ior)
+  }
+  // Splat light paths on a world-space receiver, once per set of lights and geometry.
+  function photons(){
+    const map=new Float32Array(128*128*3)
+    for(const {src,color} of emitters){
+      if(src[1]<=0||!src[3])continue
+      const axis=norm(src).map(x=>-x),[u,v]=basis(axis)
+      const focus=add(src,axis,sqrt(dot(src,src)))
+      for(let i=0;i<2048;i++){
+        const a=i*2.399963,r=1.55*sqrt((i+.5)/2048)
+        const target=add(add(focus,u,r*cos(a)),v,r*sin(a)),d=norm(add(target,src,-1))
+        const hit=trace(d,false,src,12)
+        if(!hit)continue
+        const p=hit.slice(0,3),e=hit[3]*1.6,n=normal(p,e)
+        for(let c=0;c<3;c++){
+          const path=interfacePath(p,n,d,e,max(1,ior+(c-1)*(s.dispersion||0)*.075),false)
+          if(path.dir[1]>=-.02)continue
+          const o=path.origin||p
+          const q=add(o,path.dir,(floor-o[1])/path.dir[1])
+          const x=64+q[0]*20,y=64+q[2]*20
+          if(x<3||y<3||x>124||y>124)continue
+          const flux=color[c]*src[3]*finish.tint[c]*exp(-path.length*(s.absorption||0)*(1-finish.tint[c]))*.003/max(1,dot(src,src)*.05)
+          for(let j=Math.floor(y)-2;j<=y+2;j++)for(let k=Math.floor(x)-2;k<=x+2;k++){
+            map[(j*128+k)*3+c]+=flux*exp(-.38*((j-y)**2+(k-x)**2))
+          }
+        }
+      }
+    }
+    return map
   }
   const grounds={
     'White stone':[.69,.66,.61],'Black lacquer':[.017,.018,.023],
@@ -274,11 +371,12 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     const x=p[0],z=p[2],rho=sqrt(x*x+z*z)
     const side=isCap&&abs(p[1]-cap)>.00001
     const n=side?[x/radius,0,z/radius]:[0,1,0]
+    if(!depth)primaryNormal=n
     const type=isCap?s.pedestal:s.floorMaterial
     const base=grounds[type]||skyB
     const factor=type==='White stone'?1+.6*pattern('marble',x,p[1],z,.001):
       type==='Concrete'?1+.65*pattern('concrete',x,p[1],z,.001):1
-    const lit=direct(p,n,d,.0006,base,[0,0,0],.8,1,0,0,0,true)
+    const lit=direct(p,n,d,.0006,base,[0,0,0],.8,1,0,0,0,true,depth)
     const shadow=1-.38*exp(-rho*rho*.94/max(.1,-p[1]-1.22))
     const contact=pedestal&&!isCap?1-.54*exp(-max(0,rho-radius)*13):1
     const bg=sky(d),fade=isCap?1:clamp((8-rho)/5)
@@ -287,22 +385,50 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       const light=(.17+.56*env.ambient[c]*envPower)*v+lit[c]*1.24
       return bg[c]+weight*(light*factor*shadow*contact-bg[c])
     })
+    if(s.photons&&!isCap&&abs(x)<3.1&&abs(z)<3.1){
+      const u=x*20+64,v=z*20+64,i=(Math.floor(v)*128+Math.floor(u))*3
+      for(let c=0;c<3;c++){
+        const k=i+c,a=frac(u),b=frac(v),m=s.photons
+        result[c]+=s.caustics*transmission*((1-b)*((1-a)*m[k]+a*m[k+3])+b*((1-a)*m[k+384]+a*m[k+387]))
+      }
+    }
     const polish=type==='Mirror'?.96:type==='Black lacquer'?.58:type==='Brass'?.48:0
     const amount=weight*(polish+(1-polish)*reflection)
+    if(depth===0&&s.layer==='Shadow')shadowLayer=clamp(1-contact*shadow*(1-shadowLayer))
     if(amount>0&&depth===0){
       const reflected=add(d,n,-2*dot(n,d))
       // Seamless floors reflect the subject. Only mirror floors show the
       // light cards themselves, which otherwise swamp the contact shadow.
       const color=radiance(add(p,n,.001),reflected,1,type!=='Mirror')
-      if(color)for(let c=0;c<3;c++)result[c]+=amount*(color[c]-result[c])
+      if(color){
+        if(s.layer==='Reflection')reflectionLayer=color.map(x=>amount*x)
+        for(let c=0;c<3;c++)result[c]+=amount*(color[c]-result[c])
+      }
     }
     return result
   }
   function shade(hit,d,depth){
     const [x,y,z,eps,q]=hit,p=[x,y,z],e=eps*1.6
-    const n=normal(p,e),facing=clamp(-dot(n,d))
+    let n=normal(p,e)
+    const micro=s.imperfection||0
+    let defect=0
+    if(micro){
+      const size=s.microScale||1,shift=(s.seed||1)*.713
+      const a=(x+.6*z)*size+shift,b=(y-.26*z)*size+shift
+      const scratch=sin(b*850+2*sin(a*21)),pore=noise(a*87,b*87,z*73)
+      const cells=abs(sin(15*a+3*noise(a*5,b*4,z*8))*sin(19*b+3*noise(a*4,b*5,z*3)))
+      const print=sin(148*sqrt(a*a+.7*b*b)+4*sin(b*11))
+      const value=s.flaw==='Scratches'?scratch**19:s.flaw==='Pores'?max(0,.45-pore)*3:
+        s.flaw==='Fingerprints'?print*.5:s.flaw==='Cracked glaze'?exp(-cells*70):
+        s.flaw==='Dust'?max(0,n[1])*(pore>.6?1:0):s.flaw==='Inclusions'?noise(a*27,b*27,z*22)**5:
+        s.flaw==='Edge wear'?1-max(0,-dot(n,d)):pore-.5
+      defect=micro*value/(1+e*80*size)
+      n=norm(add(n,basis(n)[0],defect*.14))
+    }
+    const facing=clamp(-dot(n,d))
+    if(!depth)primaryNormal=n
     const grain=texture?texture*pattern(id,x,y,z,e):0
-    const r=max(.035,min(1,rough+grain*.23))
+    const r=max(.035,min(1,rough+grain*.23+abs(defect)*.42))
     let ao=0
     for(let i=1;i<=5;i++){
       const step=e*2.8**i
@@ -320,7 +446,8 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
         const a=id==='pearl'?.28:.85
         pigment*=1-a*.67+a*cos((id==='holo'?21:10)*facing+2.0944*c+1.7*n[1]+grain)
       }
-      albedo[c]=clamp(pigment*(1+grain))
+      if(s.film)pigment*=1+s.film*(.62*cos(22*facing+2.0944*c+grain*3)-.25)
+      albedo[c]=clamp(pigment*(1+grain-.53*defect))
       f0[c]=clamp(dielectric*(1-metal)+metal*specular*albedo[c])
       fresnel[c]=f0[c]+(max(1-r,f0[c])-f0[c])*fr
     }
@@ -329,11 +456,12 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       thickness+=max(0,min(step,-field(...add(p,n,-step))))
     }
     const baseWeight=(1-metal)*(1-transmission)
-    const result=direct(p,n,d,e,albedo,f0,r,baseWeight,coat,scatter,thickness,false)
+    const result=direct(p,n,d,e,albedo,f0,r,baseWeight,coat,scatter,thickness,false,depth)
     const reflected=add(d,n,2*facing)
     let spec=environment(reflected,r)
     const origin=add(p,n,e*3)
-    if(depth<maxBounce&&dot(n,reflected)>0&&(metal>.15||r<.35||coat>.2)){
+    const continuation=depth<2?0:random()
+    if(depth<maxBounce&&continuation<(transmission>.5?.2:.5)&&dot(n,reflected)>0&&(metal>.15||r<.35||coat>.2)){
       let bounce=reflected
       if(progressive){
         const [u,v]=basis(reflected),[a,b]=disk()
@@ -343,15 +471,16 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       const indirect=radiance(origin,bounce,depth+1,true)
       if(indirect)spec=spec.map((v,c)=>indirect[c]*(1-r*.5)+v*r*.5)
     }
-    const through=transmission?transmit(p,n,d,e,depth):null
-    const indirect=env.ambient.map(l=>l*envPower*(.72+.33*n[1])*ambient)
+    const through=transmission?transmit(p,n,d,e,depth>=2&&continuation<.5?maxBounce:depth):null
+    const indirect=s.hdr&&progressive&&baseWeight>0?irradiance(p,n,e):env.ambient.map(l=>l*envPower*(.72+.33*n[1])*ambient)
     // Cosine-weighted hemisphere sampling cancels the Lambertian PDF.
-    if(depth<maxBounce&&baseWeight>.12){
+    if(depth<maxBounce&&(depth<2||continuation>=.5)&&baseWeight>.12){
       const [u,v]=basis(n),[a,b]=disk()
       const bounce=add(add([a*u[0],a*u[1],a*u[2]],v,b),n,sqrt(max(0,1-a*a-b*b)))
       const incoming=radiance(origin,bounce,depth+1,true)
       if(incoming)for(let c=0;c<3;c++)indirect[c]=.31*indirect[c]+.59*min(3,incoming[c])
     }
+    if(!depth&&s.layer==='Reflection')reflectionLayer=spec.map((x,c)=>x*fresnel[c])
     const rim=coat*(.04+.96*fr)
     for(let c=0;c<3;c++){
       const pigment=albedo[c]
@@ -363,7 +492,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     }
     return result
   }
-  let primaryDepth,alpha
+  let primaryDepth,alpha,primaryNormal,reflectionLayer,shadowLayer
   function radiance(o,d,depth,probe=false){
     const floorT=d[1]<-1e-7?(floor-o[1])/d[1]:1e10
     const end=plinth(o,d,floorT)
@@ -385,7 +514,8 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     const origin=s.ortho?add(add(eye,right,u*distance),up,v*distance):eye
     return [origin,dir]
   }
-  function linearTile(start,end,depth){
+  function linearTile(start,end,depth,guide,mask){
+    const width=s.frameWidth||w,height=s.frameHeight||h
     const out=new Float32Array(w*(end-start)*4)
     let ox=s.offsetX||0,oy=s.offsetY||0
     if(progressive){
@@ -395,9 +525,12 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     }
     for(let j=start;j<end;j++)for(let i=0;i<w;i++){
       const k=(j-start)*w+i
-      seed=(Math.imul(j*w+i+1,2654435761)^Math.imul(pass+1,2246822519))>>>0
+      if(mask&&!mask[k])continue
+      primaryNormal=null;reflectionLayer=null;shadowLayer=0
+      const px=i+(s.left||0),py=j+(s.top||0)
+      seed=(Math.imul(py*width+px+1,2654435761)^Math.imul(pass+1,2246822519))>>>0
       seed=Math.imul(seed^(seed>>>16),0x7feb352d)>>>0
-      const u=(i+.5+ox-w/2)*scale/h,v=(.5-(j+.5+oy)/h-lift)*scale
+      const u=(px+.5+ox-width/2)*scale/height,v=(.5-(py+.5+oy)/height-lift)*scale
       let [o,d]=camera(u,v)
       if(s.dof&&!s.preview&&progressive){
         const angle=2.39996323*pass+.15*(random()-.5)
@@ -408,7 +541,34 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
         o=add(add(o,right,a*radius),up,b*radius)
         d=norm(add(target,o,-1))
       }
-      const rgb=radiance(o,d,0)
+      let rgb=radiance(o,d,0)
+      const normal=primaryNormal||[0,1,0]
+      if(guide){
+        guide[4*k]=normal[0];guide[4*k+1]=normal[1];guide[4*k+2]=normal[2];guide[4*k+3]=primaryDepth
+      }
+      if(s.fog&&alpha){
+        const density=1-exp(-s.fog*.15*abs(primaryDepth))
+        const mist=env.ambient.map(x=>x*envPower)
+        // Single scattering along the primary ray. Visibility samples
+        // silhouette the object against a backlit participating medium.
+        if(!s.preview){
+          const steps=progressive?2:4
+          const source=emitters[2].src
+          for(let m=0;m<steps&&source[3];m++){
+            const point=add(o,d,abs(primaryDepth)*(m+(progressive?random():.5))/steps)
+            const delta=add(source,point,-1),r2=max(.3,dot(delta,delta)),l=norm(delta)
+            const vis=visibility(...point,...l,sqrt(r2),.002)
+            const phase=.35+2.2*max(0,dot(d,l))**5
+            const gain=vis*phase*source[3]/(r2*steps*10)
+            for(let c=0;c<3;c++)mist[c]+=colors[2][c]*gain
+          }
+        }
+        rgb=rgb.map((v,c)=>v*(1-density)+mist[c]*density)
+      }
+      if(s.layer==='Normal')rgb=normal.map(x=>.5+.5*x)
+      if(s.layer==='Depth')rgb=Array(3).fill(clamp(1-abs(primaryDepth)/(distance*2)))
+      if(s.layer==='Reflection')rgb=reflectionLayer||[0,0,0]
+      if(s.layer==='Shadow')rgb=Array(3).fill(shadowLayer)
       if(depth)depth[k]=primaryDepth*(s.ortho?1:1/sqrt(1+u*u+v*v))
       for(let c=0;c<3;c++)out[k*4+c]=min(64,max(0,rgb[c]))
       out[k*4+3]=alpha
@@ -419,7 +579,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     const [o,d]=camera(u,v)
     return trace(d,true,o)?.slice(0,3)
   }
-  return {linearTile,pick,tile:(start,end,depth)=>develop({...s,bandStart:start},linearTile(start,end,depth))}
+  return {linearTile,photons,pick,tile:(start,end,depth)=>develop({...s,bandStart:start},linearTile(start,end,depth))}
 }
 
 if(typeof module!=='undefined')module.exports={studios,studioRenderer,develop}

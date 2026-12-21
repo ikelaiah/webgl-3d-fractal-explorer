@@ -8,7 +8,7 @@
 <header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
 <button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
 </div><nav>
-<button title="Help" data-icon="help"></button><button title="Fullscreen" data-icon="full"></button><button id="save" data-icon="camera">Save image</button></nav></header>
+<button id="libraryButton" title="Library and history" aria-label="Library and history"><svg viewBox="0 0 24 24"><path d="M4 4v16m5-16v16m5-15 5 14"/></svg></button><button title="Help" data-icon="help"></button><button title="Fullscreen" data-icon="full"></button><button id="save" data-icon="camera">Save image</button></nav></header>
 <main>
 <canvas id="view" tabindex="0" aria-label="3D fractal. Drag to orbit, scroll to zoom, double click to focus."></canvas>
 <aside>
@@ -20,8 +20,8 @@
 <button aria-controls="lighting" aria-pressed="false">Lighting</button>
 <button aria-controls="cameraPanel" aria-pressed="false">Camera</button>
 </div>
-<div id="qualityRow" class="line" hidden><label for="quality">Quality</label>
-<select id="quality"><option>Interactive</option><option>High</option><option>Photo</option><option>Ultra</option></select>
+<div id="qualityRow" class="line" hidden><button id="renderButton" title="Render settings">Render ⚙</button>
+<select id="quality"><option>Interactive</option><option>Draft</option><option>High</option><option>Photo</option><option>Ultra</option><option>Cinematic</option><option>Custom</option></select>
 </div></div>
 <section id="geometry">
 <details id="gallery" open>
@@ -38,6 +38,11 @@
 <h2>Material <output id="finishName"></output></h2>
 <details class="adjust" id="properties"><summary>Surface properties</summary>
 <div id="propertyRanges"></div><button class="action" id="resetFinish">Restore finish</button></details>
+<details class="adjust" id="microPanel"><summary>Surface imperfections</summary>
+<label class="line">Pattern<select id="flaw"><option>Scratches</option><option>Pores</option><option>Fingerprints</option><option>Cracked glaze</option><option>Dust</option><option>Inclusions</option><option>Edge wear</option><option>Fine grain</option></select></label>
+<div id="micro"></div></details>
+<details class="adjust" id="glassPanel"><summary>Glass &amp; caustics</summary><div id="glassRanges"></div>
+<p class="note">Choose a transparent finish. Caustics project light onto the floor.</p></details>
 <div id="materials" role="group" aria-label="Material finishes"></div>
 <p class="note">Choose Neutral for the material’s natural color. Switch to Studio for texture and surface controls.</p>
 </section>
@@ -46,6 +51,12 @@
 <div id="studioLights" hidden>
 <label class="line variation">Preset<select id="preset"></select></label>
 <label class="line variation">Environment<select id="environment"></select></label>
+<details class="adjust" id="mapPanel"><summary>HDR lighting</summary>
+<label class="line">Panorama<select id="map"><option value="">Procedural</option></select></label>
+<label class="file action">Import .hdr<input id="mapFile" type="file" accept=".hdr" hidden></label>
+<p id="mapMessage" class="note" role="status"></p>
+<label class="line">Show panorama<input id="showHDR" type="checkbox"></label>
+<div id="mapRanges"></div></details>
 <details class="adjust"><summary>Set &amp; pedestal</summary><div id="setRanges"></div>
 <label class="line variation">Floor<select id="floorMaterial"><option>Seamless</option><option>White stone</option><option>Concrete</option><option>Black lacquer</option><option>Mirror</option></select></label>
 <label class="line variation">Pedestal<select id="pedestal"><option>None</option><option>White stone</option><option>Black lacquer</option><option>Concrete</option><option>Brass</option></select></label>
@@ -79,7 +90,10 @@
 <div id="effects"></div><button class="action" id="resetCamera">Reset camera settings</button>
 </div></section>
 </aside>
-<div id="renderStatus" hidden><div class="line"><span id="progressText"></span><button id="stopRender">Cancel</button></div><progress id="renderProgress" max="1"></progress></div>
+<div id="regionBox" hidden></div>
+<canvas id="regionView" hidden></canvas>
+<div id="readout" hidden></div>
+<div id="renderStatus" hidden><div class="line"><span id="progressText"></span><button id="pauseRender">Pause</button><button id="stopRender">Cancel</button></div><progress id="renderProgress" max="1"></progress></div>
 <div id="focusNotice" class="line" hidden><span id="focusPrompt">Tap a surface to focus</span><button id="cancelFocus">Cancel</button></div>
 <button data-icon="tune" title="Show controls" hidden></button>
 <div id="zoom"><button data-icon="minus" title="Zoom out"></button><output id="factor"></output><button data-icon="plus" title="Zoom in"></button><button id="auto" data-icon="play" aria-pressed="false" title="Start auto-zoom (Z)">Auto-zoom</button>
@@ -96,15 +110,54 @@
 <p>Double-click a surface to center it and zoom in. Use + and − to zoom, R to reset the camera, and H to toggle controls.</p>
 <p>Press Z or click Auto-zoom to travel toward the center. Choose how many seconds each doubling takes. Scroll, pinch or press Z again to stop. Auto-rotate can run at the same time.</p>
 <p>Choose a variation to change the fractal formula. Twist turns the geometry around its vertical axis in degrees per world unit. Double-click the twist slider to straighten it.</p>
-<p>Click the renderer indicator to switch between automatic and CPU mode. Deep zoom uses double precision on the CPU. Studio uses workers for final images. High, Photo and Ultra accumulate samples when still. Set the sample count and depth of field under Camera. Save image opens PNG export options.</p></dialog>
+<p>Windows starts in CPU mode. Click the renderer indicator in Normal mode to try WebGL 2. Deep zoom uses double precision on the CPU. Open Render to choose a progressive engine, set a noise limit, or select a region. The library icon saves scenes and compares renders. Set the sample count and depth of field under Camera. Save image opens PNG export options.</p></dialog>
 <dialog id="exportPanel"><form method="dialog"><button data-icon="close" title="Close export"></button></form>
-<h1>Export PNG</h1>
-<label class="line variation">Resolution<select id="resolution"><option value="0">Current view</option><option value="3840">4K UHD</option><option value="7680">8K UHD</option></select></label>
+<h1>Export</h1>
+<label class="line variation">Format<select id="format"><option>PNG</option><option>PNG 16-bit</option><option>Radiance HDR</option><option>Render passes</option><option>Turntable APNG</option><option>Material batch</option></select></label>
+<div id="turntable" hidden><label class="line variation">Frames<select id="frames"><option>12</option><option selected>36</option><option>72</option><option>120</option></select></label><label class="line variation">Frame rate<select id="fps"><option>12</option><option selected>24</option><option>30</option></select></label></div>
+<div id="batchList" hidden></div>
+<label class="line variation">Resolution<select id="resolution"><option value="0">Current view</option><option value="640">640 × 360</option><option value="1280">HD</option><option value="1920">Full HD</option><option value="3840">4K UHD</option><option value="7680">8K UHD</option></select></label>
 <label class="line variation" hidden>Orientation<select id="orientation"><option>Landscape</option><option>Portrait</option></select></label>
 <label class="line variation">Transparent background<input id="transparent" type="checkbox"></label>
 <div id="exportRanges"></div>
 <p id="exportInfo" class="note"></p><button class="action" id="exportStart">Save PNG</button>
-<div id="exportStatus" hidden><p id="exportText"></p><progress id="exportProgress" max="1"></progress><button class="action" id="exportCancel">Cancel render</button></div>
+<div id="exportStatus" hidden><p id="exportText"></p><progress id="exportProgress" max="1"></progress><button class="action" id="exportPause">Pause</button><button class="action" id="exportCancel">Cancel render</button></div>
 </dialog>
-<script src="studio.js"></script><script src="controls.js"></script><script src="output.js"></script><script src="render.js"></script><script src="gpu.js"></script><script src="motion.js"></script><script src="app.js"></script>
+<dialog id="renderPanel" class="lab">
+<form method="dialog"><button data-icon="close" title="Close render settings"></button></form>
+<h1>Render settings</h1>
+<label class="line">Engine<select id="device"><option>Auto</option><option>WebGPU</option><option>WebGL 2</option><option>CPU</option></select></label>
+<p class="note" id="devicePolicy"></p>
+<p class="note" id="deviceNote"></p>
+<label class="line">Live statistics<input id="statistics" type="checkbox"></label>
+<label class="line">Battery saver<input id="battery" type="checkbox"></label>
+<div id="limits"></div>
+<details class="adjust" open><summary>Adaptive sampling</summary>
+<label class="line">Stop converged pixels<input id="adaptive" type="checkbox" checked></label>
+<div id="noise"></div></details>
+<details class="adjust" open><summary>Denoiser</summary><div id="filter"></div>
+<button class="action" id="beforeAfter">Compare raw and filtered</button></details>
+<button class="action" id="drawRegion">Select render region</button>
+<button class="action" id="zoomRegion" hidden>Inspect region at full size</button>
+<button class="action" id="clearRegion" hidden>Clear region</button>
+<p class="note">Time limit applies to the viewport. Zero means unlimited. Advanced effects and deep zoom use CPU workers.</p>
+</dialog>
+<dialog id="library" class="lab">
+<form method="dialog"><button data-icon="close" title="Close library"></button></form>
+<h1>Library</h1>
+<label class="line">Collection<select id="collection"><option>Scenes</option><option>Materials</option><option>Lighting</option><option>History</option></select></label>
+<div id="newEntry"><input id="entryName" maxlength="64" placeholder="Name this preset" aria-label="Preset name">
+<button class="action" id="storeEntry">Save current settings</button></div>
+<div id="entries"></div>
+<div id="transfer" class="line"><button class="action" id="downloadScene">Save JSON</button><label class="file action">Open JSON<input hidden type="file" id="uploadScene" accept=".json"></label></div>
+<p class="note" id="libraryMessage" role="status"></p>
+</dialog>
+<dialog id="comparison" class="lab">
+<form method="dialog"><button data-icon="close" title="Close comparison"></button></form>
+<h1 id="compareTitle">Compare renders</h1>
+<div id="split"><img id="after" alt="After"><img id="before" alt="Before"><i></i></div>
+<input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
+</dialog>
+<script src="formats.js"></script><script src="sampling.js"></script><script src="lab.js"></script><script src="library.js"></script>
+<script src="studio.js"></script><script src="controls.js"></script><script src="output.js"></script><script src="render.js"></script><script src="gpu.js"></script><script src="motion.js"></script><script src="kernel.js"></script><script src="accelerate.js"></script><script src="app.js"></script>
 </html>

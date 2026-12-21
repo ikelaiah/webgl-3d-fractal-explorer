@@ -13,7 +13,7 @@ function createStudioControls(){
   const attr=['Roughness','Metalness','Reflectivity','Transparency','Refraction index','Texture strength','Clear coat','Emission','Subsurface scattering']
   for(const [i,name] of attr.entries()){
     const index=i===4
-    const el=range('#propertyRanges',name,index?1:0,index?2.5:i===7?500:100,index?1.5:0,index?'':'%',index?.01:1)
+    const el=range('#propertyRanges',name,index?1:0,index?2.5:i===7?500:100,index?1.5:0,index?'':'%',index?.01:.1)
     el.oninput=()=>{
       const changes=edits.get(material)||surfaceDefaults[material].slice()
       changes[i]=+el.value/(index?1:100)
@@ -56,7 +56,9 @@ function createStudioControls(){
     sizes.forEach((el,i)=>read(el,[1.3,1.7,.85][i]))
     updateSet()
   }
-  const samples=range('#sampling','Samples',2,128,12,'')
+  const samples=range('#sampling','Samples',1,1024,64,'')
+  const bounces=range('#sampling','Light bounces',0,12,4,'')
+  const tiers=[[1,0],[4,1],[16,2],[64,4],[256,8],[1024,12]]
   const focal=range('#lens','Focal length',24,200,32,' mm')
   const aperture=range('#focusRanges','Aperture',1.4,22,2.8,'',.1)
   const focus=range('#focusRanges','Focus distance',1,300,83,'',.1)
@@ -91,22 +93,23 @@ function createStudioControls(){
   }
   function showSettings(){
     $('#depthControls').hidden=!dof.checked
-    $('#sampling').hidden=level()<2
-    $('#qualityHelp').textContent=[
-      'Fast preview and a single full-resolution pass.',
-      'Four samples per pixel smooth edges and softbox shadows.',
-      'Progressive antialiasing, lens blur and a secondary light bounce.',
-      'Up to three secondary bounces. Complex scenes may take several minutes.'
-    ][level()]
+    $('#sampling').hidden=level()===0
+    $('#qualityHelp').textContent=level()===0?'Single pass for fast adjustments.':samples.value+' samples per pixel · '+bounces.value+' maximum light bounces. Edits select Custom.'
     lensLabels()
   }
   quality.onchange=()=>{
+    if(tiers[level()]){
+      const [n,b]=tiers[level()]
+      read(samples,n);read(bounces,b)
+      lab.setTier(level())
+    }
     if(level()===0)dof.checked=false
     showSettings();request()
   }
-  samples.oninput=()=>{samples.sync();request()}
+  for(const el of [samples,bounces])el.oninput=()=>{el.sync();quality.selectedIndex=6;showSettings();request()}
+  read(samples,1);read(bounces,0)
   dof.onchange=()=>{
-    if(dof.checked&&level()===0)quality.selectedIndex=2
+    if(dof.checked&&level()===0){quality.selectedIndex=3;quality.onchange()}
     if(!dof.checked)arm(false)
     showSettings();request()
   }
@@ -126,6 +129,7 @@ function createStudioControls(){
   function mode(enabled){
     $('#qualityRow').hidden=$('#properties').hidden=$('#cameraControls').hidden=!enabled
     $('#cameraStudio').hidden=enabled
+    $('#microPanel').hidden=$('#glassPanel').hidden=!enabled
     if(!enabled)arm(false)
   }
   function snapshot(){
@@ -134,7 +138,16 @@ function createStudioControls(){
       floorMaterial:floor.value,pedestal:pedestal.value,pedestalRadius:+radius.value,pedestalHeight:+height.value,
       focal:+focal.value,ortho:!!projection.selectedIndex,aperture:+aperture.value,focus:focus.value/100,
       dof:dof.checked,temperature:+temperature.value,bloom:bloom.value/100,vignette:vignette.value/100,
-      filmic:film.checked,level:level(),samples:[1,4,+samples.value,+samples.value][level()]}
+      filmic:film.checked,level:level(),samples:level()?+samples.value:1,bounces:level()?+bounces.value:0}
   }
-  return {finish,mode,resetSet,snapshot,focusAt,arm}
+  function restoreFinish(id,values){
+    if(!Array.isArray(values)||values.length!==properties.length||!values.every(Number.isFinite))throw Error('Invalid finish')
+    const safe=properties.map((el,i)=>{
+      const mult=i===4?1:100
+      read(el,values[i]*mult)
+      return Math.max(el.min/mult,Math.min(el.max/mult,values[i]))
+    })
+    edits.set(id,safe)
+  }
+  return {finish,mode,resetSet,snapshot,focusAt,arm,restoreFinish,showSettings,updateSet}
 }

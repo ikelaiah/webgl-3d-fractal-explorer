@@ -46,28 +46,66 @@ Selecting a lighting preset resets the set and softbox sizes. Choose the preset 
 
 ![Apollonian fractal in Studio mode with the Solar flare palette](examples/apollonian.png)
 
-### Quality and camera
+### HDR lighting
 
-The quality selector stays at the top of the Studio controls. Moving the camera or changing a setting starts a fresh preview. When movement stops, Forma renders at the selected quality. **Cancel** stops the current refinement and leaves the last complete view visible.
+Under **Lighting → HDR lighting**, choose a photographic panorama or import a local Radiance RGBE `.hdr` file. **Show panorama** replaces the backdrop behind the floor. Leave it off to keep the solid or gradient background while using the photograph for illumination and reflections. **Set & pedestal** controls horizontal rotation and energy. HDR lighting adds elevation, blur, reflection intensity and atmospheric haze. The rim light illuminates the haze.
 
-| Quality | Samples per pixel | Stationary rendering |
-| --- | --- | --- |
-| Interactive | 1 | Direct lighting, soft shadows and environment reflections |
-| High | 4 | Subpixel antialiasing and sampled rectangular softboxes |
-| Photo | 2–128 | Adds one bounce for indirect illumination, reflection and transmission |
-| Ultra | 2–128 | Allows up to three secondary bounces |
+![Six materials under different photographic light maps](examples/hdr-lighting.png)
 
-In **Camera**, change the number of samples for Photo and Ultra (default 12). Increase it for smoother shadows and less noise in glossy reflections.
+The nine bundled lighting probes are 512 × 256 reductions of [Poly Haven / HDRI Haven](https://polyhaven.com/license) CC0 panoramas distributed in [drei-assets](https://github.com/pmndrs/drei-assets/tree/master/hdri). They load from the local environments folder on demand. Imports are downsampled to at most 1024 × 512 for lighting and remain on the device.
+
+| Menu | Source | Menu | Source |
+| --- | --- | --- | --- |
+| Photo studio | studio_small_03 | Modern apartment | lebombo |
+| Warehouse | empty_warehouse_01 | Historic interior | st_fagans_interior |
+| Forest slope | forest_slope | Venice sunset | venice_sunset |
+| City bridge | adams_place_bridge | City plaza | potsdamer_platz |
+| Mountain ridge | immenstadter_horn | | |
+
+### Rendering and camera
+
+The quality selector stays at the top of the Studio controls. Movement starts a fresh preview. When motion stops, the renderer accumulates samples until the limit or convergence. **Pause** keeps completed work. **Resume** continues it. **Cancel** retains the last fully displayed pass. Editing the camera or scene invalidates the old samples.
+
+| Quality | Maximum samples per pixel | Secondary bounce limit |
+| --- | ---: | ---: |
+| Interactive | 1 | 0 |
+| Draft | 4 | 1 |
+| High | 16 | 2 |
+| Photo | 64 | 4 |
+| Ultra | 256 | 8 |
+| Cinematic | 1024 | 12 |
+| Custom | 1–1024 | 0–12 |
+
+Open **Render** next to the quality selector to choose an engine, enable live statistics, change the workload, use battery saver or limit the time spent refining the viewport. The limit excludes pauses. Use **Camera** to change samples and bounce limits. Editing either selects Custom.
+
+- **Adaptive sampling** estimates per-pixel variation every four passes. Smooth areas can stop early. Edges, metal and glass get a higher minimum. Lower the noise threshold for a stricter test. Live convergence reports the share of pixels that stopped early.
+- **Denoiser** uses color, surface normals and depth to smooth noise while preserving edges. Set strength to zero to disable. Compare raw and filtered results after completing a multi-sample view with the filter enabled.
+- **Select render region** lets you drag a rectangle. The surrounding view stays at preview quality while just that rectangle refines. Reopen Render to inspect it at full resolution or clear it. Exports use the full composition.
 
 - Choose **Perspective** or **Orthographic**. Focal length from 24 to 200 mm controls framing. Orthographic rays stay parallel.
 - Enable **Depth of field** and use **Pick focus on sculpture**. Tap a surface or press Esc to cancel. The focus slider measures distance from the camera as a percentage of the distance to the orbit center. Smaller f-numbers from ƒ/1.4 to ƒ/22 give more blur. Enabling lens blur in Interactive switches to Photo.
 - Use the ACES filmic curve, white balance, bloom and vignette to finish the image. Exposure and contrast are under **Lighting**.
 
-### Export a PNG
+### Library and comparisons
 
-**Save image** opens the export dialog. Use the current view, 4K UHD (3840 × 2160) or 8K UHD (7680 × 4320). Choose landscape or portrait for UHD. Changing aspect ratio keeps the visible composition in frame. Transparent PNGs isolate the sculpture and exclude the background, pedestal and floor. Reflected colors and transmitted light can still appear on the object.
+Open the library icon beside Help to save and load **Scenes**, **Materials** and **Lighting** in this browser. A scene includes geometry, camera pose, palette, material, lighting, render region and quality. Use **Save JSON** and **Open JSON** to transfer individual presets. For a custom HDR panorama, import the same file again before loading its preset. Browser storage for local files can vary. JSON is the portable option.
 
-Choose 1–128 samples for an export. Use at least two for aperture blur. Rendering runs locally with a progress indicator, time estimate and cancel button. Forma processes large images in overlapping bands to limit memory use. The browser still needs space for the output canvas and PNG encoding. On a phone, try the current view before attempting 8K.
+**History** keeps the last ten completed Studio views in memory. Select **Compare** on two entries to reveal them with the divider. Open an entry to restore its settings.
+
+### Export stills, layers and animation
+
+**Save image** supports the current viewport, 640 × 360, HD, Full HD, 4K and 8K, with a portrait option. Changing aspect ratio preserves the viewport within the new frame. Transparent output isolates the sculpture. Use at least two samples for aperture blur. Large renders are processed in bands with overlap for bloom and filtering. Pause, resume or cancel from the export dialog.
+
+| Format | Output |
+| --- | --- |
+| PNG | Display-ready 8-bit image, optionally transparent |
+| PNG 16-bit | Studio image with 16 bits per channel after the display transform |
+| Radiance HDR | Studio RGBE radiance before the display transform, without alpha |
+| Render passes | ZIP of beauty, normalized depth, world-space normals, shadow and reflection diagnostic PNGs |
+| Material batch | ZIP of selected finishes using the current palette and composition |
+| Turntable APNG | One looping camera orbit in an animated PNG at 12, 24 or 30 fps |
+
+The diagnostic layers visualize components and do not sum exactly to the beauty image. Start turntables at 640 × 360 and a low sample count. Animated PNG and batch exports hold compressed results until download. Large settings can exhaust browser memory. Advanced encoders use the browser's Compression Streams API.
 
 ## Studio gallery
 
@@ -103,6 +141,8 @@ The additional 15 finishes include Carrara marble, travertine, brushed aluminium
 
 In Studio, open **Surface properties** to change roughness, metalness, reflectivity, transparency, refractive index, texture strength, clear coat, emission and subsurface scattering. Each finish remembers its own edits for the session. Double-click a slider to reset one property, or use **Restore finish** to reset the selected material. Normal mode uses simplified shading.
 
+Under **Surface imperfections**, choose scratches, pores, fingerprints, cracked glaze, dust, inclusions, edge wear or fine grain. Strength, scale and seed control the pattern. Anisotropy stretches the specular lobe and thin film adds angle-dependent color. **Glass & caustics** controls dispersion, absorption and light concentrated on the floor by a transparent material.
+
 ## 3D Apollonian gasket
 
 Select **Apollonian gasket** below the six original shapes. It opens with **Neutral**, **White porcelain**, and **Studio** lighting. When you leave the gasket, the previous palette and finish return. Any palette or finish you explicitly changed carries over independently. Returning to the first two rows restores the previous lighting mode.
@@ -115,25 +155,38 @@ Increase **Base iterations** to add smaller spheres. The packing has a finite de
 
 ## Rendering
 
-- WebGL 2 accelerates Normal mode and Studio previews with a seamless floor on supported GPUs. Studio final images, exports, custom floors and pedestals use CPU workers. Software drivers start in CPU mode. Click the renderer indicator to switch preview engines when available.
-- Studio uses a GGX microfacet model with Schlick Fresnel and Smith masking. Procedural high dynamic range light panels simulate studio reflections. Photo and Ultra trace secondary rays for the fractal and the floor and sample diffuse color bleeding. The worker accumulates linear light before applying bloom, the fitted ACES curve and display gamma.
-- These are bounded real-time approximations. Transmissive materials use Snell refraction with an exit search on signed distance fields. Escape-time formulas without a reliable interior use a thin shell approximation. Scattering uses thickness, wrapped lighting and attenuation. Noise and light leaks can remain in fine details, particularly at low sample counts.
+- **Auto** uses CPU rendering on Windows. On other platforms it prefers a hardware WebGPU compute pipeline when ready, then WebGL 2 with floating-point render targets, then CPU workers. GPU passes run in strips and share a shader, while CPU jobs prioritize central tiles. The WebGPU shader may take time to compile. Auto avoids detected software GPU drivers. An explicitly selected unavailable engine can fall back.
+- The GPU path handles procedural Studio lighting on seamless floors. HDR panoramas, custom floors, pedestals, micro-surface effects, transmissive glass, haze, diagnostic passes and deep zoom use CPU workers. Simplifications differ between GPU and CPU, so pixels may vary. The workload slider adjusts worker concurrency or GPU strip size and pacing. It is not a percentage of physical GPU utilization.
+- CPU acceleration includes conservative ray bounds, distance-dependent stepping, cached sphere candidates in folded space, skipped converged tiles and per-worker lighting caches. Studio uses a GGX microfacet model, Schlick Fresnel, Smith masking and linear accumulation before denoising, bloom, the fitted ACES curve and display gamma.
+- Progressive HDR lighting combines environment luminance and cosine sampling. Signed fields support exit searches, internal reflections and thickness-dependent absorption. Unsigned distance estimators use a thin-shell approximation. The caustic map projects sampled light paths onto the floor. These bounded effects can show noise, bias or light leaks in intricate geometry.
 - At 800× the app uses double-precision CPU calculations. The zoom control goes up to 100,000,000×. Visible detail varies with the formula, iteration count, and chosen surface.
 - During perspective motion, the CPU stores ray depths and projects recent surface samples into the current camera view. Fresh samples fill newly visible regions. Preview shading omits lens sampling and indirect bounces.
 - Fast motion can temporarily soften detail, especially on slower devices. Pause movement to refine the view. Exports render independently when a matching finished frame is unavailable.
 
-## Troubleshooting Chrome
+## Windows and browser compatibility
 
-If the canvas goes blank or the tab crashes, append `?renderer=cpu` to the page URL (for example, `index.html?renderer=cpu`) and reload. This skips WebGL initialization. Remove the parameter and reload to return to automatic selection.
+Forma starts on the CPU on Windows, including Studio previews, final images and exports. This avoids compiling graphics shaders on startup. If you want to try acceleration, click the renderer indicator in **Normal** to enable WebGL 2, or choose **Studio → Render → Engine** and select WebGPU or WebGL 2. These choices are independent. Reopening a scene on Windows keeps the current engine selection. Reload to return to the safe default.
 
-If the browser loses its WebGL context, Forma switches to CPU workers. After WebGL recovers, click the renderer indicator to try it again.
+If a hosted version freezes or shows controls over a blank canvas, append `?renderer=cpu` to its address and reload. If the address already contains a query, append `&renderer=cpu` instead, before any # fragment. This locks rendering to the CPU on all platforms. Remove the parameter and reload to allow acceleration again.
+
+If the browser loses its WebGL context, Forma falls back to the CPU. If a browser policy blocks background workers, it renders smaller tiles on the main thread. This is slower. The single-file version includes the lighting maps and can run without a network connection.
 
 ## Tests
 
 Run the rendering checks with Node.js 20 or later.
 
 ~~~sh
-node --test tests/render.test.cjs
+node --test tests/*.test.cjs
+node tests/benchmark.cjs --compare-sampling
 ~~~
 
 The tests compare matched rays in moving and stationary frames for all 15 families, check variation geometry and follow representative surfaces to 32,768×. They also check palette tints on every finish, independent light colors and positions, floor reflections, floating height, shadows, backdrop colors, and tone adjustments. Studio checks include all 27 finishes, all nine environment maps, surface properties, camera projection, progressive pass determinism, secondary bounces, transparent coverage and bloom across image bands.
+
+
+The benchmark runs single-threaded. It reports warmed medians for four small scenes, then compares fixed and adaptive 16-sample rendering on the same porcelain gasket. Use the same device and load when comparing revisions. These figures do not predict interactive frame rates or full-resolution GPU times.
+
+### Maintaining the offline assets
+
+The app runs without a build step. To create an optional single-file download with the scripts, styles and HDR lighting embedded, run `node tools/standalone.cjs Forma.html` from the repository root.
+
+After changing the shared GLSL shader in `gpu.js`, regenerate `kernel.js` from the repository root with `node tools/build-webgpu.cjs` and the `naga` executable from `naga-wasi-cli@0.1.0` on PATH. To repack the nine HDRIs, use `node tools/pack-lights.cjs path/to/hdri` with a directory containing the named 1K RGBE sources.

@@ -1,25 +1,23 @@
-function createGPU(canvas) {
-  const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})
-  if(!gl)return
-  const program=gl.createProgram()
-  function shader(type,source){
-    const sh=gl.createShader(type)
-    gl.shaderSource(sh,'#version 300 es\n'+source)
-    gl.compileShader(sh)
-    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh))
-    gl.attachShader(program,sh)
-  }
-  shader(gl.VERTEX_SHADER,`void main(){
-    gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
-  }`)
-  shader(gl.FRAGMENT_SHADER,`precision highp float;
+const studioShader=`precision highp float;
   uniform vec3 eye,forward,right,up,p0,p1,p2;
   uniform vec4 julia;
   uniform float lift,twist,w,h,refH,scale,camDistance,power,light;
   uniform int studio,variant,kind,iterations,ballCount;
   uniform vec4 balls[128];
   uniform vec3 boxSettings;
-  out vec4 color;
+  layout(location=0) out vec4 color;
+  layout(location=1) out vec4 guide;
+  uniform vec4 frame, jitter, lens;
+  uniform float strip, bound, sequence;
+  uniform int bounces;
+  uniform bool linearPass, cutout, masked;
+  uniform highp sampler2D convergence;
+  vec3 surfaceNormal;
+  float randomState;
+  float rand(){
+    randomState=fract(randomState*1.618034+.0737);
+    return fract(randomState*1567.67);
+  }
   float trap;
   float raw(vec3 p){
     vec3 a=p;
@@ -442,6 +440,7 @@ function createGPU(canvas) {
     vec2 o=vec2(e,0.);
     vec3 gradient=vec3(field(p+o.xyy)-field(p-o.xyy),field(p+o.yxy)-field(p-o.yxy),field(p+o.yyx)-field(p-o.yyx));
     vec3 n=gradient/max(1e-20,length(gradient));
+    surfaceNormal=n;
     float ao=0.;
     for(int m=1;m<=5;m++){
       float r=e*pow(2.8,float(m));
@@ -489,48 +488,105 @@ function createGPU(canvas) {
     return sqrt(linear/(1.+(material==MAT_PORCELAIN?.92:.66)*linear));
   }
   void main(){
-    vec2 uv=(gl_FragCoord.xy-.5*vec2(w,h))/h;
+    if(masked&&texelFetch(convergence,ivec2(gl_FragCoord.xy),0).r==0.){color=vec4(0.);guide=vec4(0.);return;}
+    vec2 pixel=gl_FragCoord.xy;
+    if(linearPass)pixel=vec2(pixel.x+frame.z,frame.y-(pixel.y+strip+frame.w));
+    randomState=fract(sin(dot(pixel,vec2(12.9898,78.233))+sequence*12.34)*43758.54);
+    vec2 uv=(pixel+jitter.xy-.5*frame.xy)/frame.y;
     uv.y-=lift;
     vec3 plane=scale*(uv.x*right+uv.y*up);
     vec3 rd=ortho?forward:normalize(forward+plane);
     vec3 camera=ortho?eye+camDistance*plane:eye;
-    float floorT=studio==1&&rd.y<0.?(floorY-camera.y)/rd.y:1e10;
-    vec3 origin=camera,result=vec3(0.);
-    float reflectivity=1.,clearance=1.,glow=0.;
-    // A second pass starts at the floor and follows the reflected ray.
-    for(int pass=0;pass<2;pass++){
+    if(lens.z>0.){
+      vec3 target=camera+rd*(lens.z/max(.01,dot(rd,forward)));
+      camera+=right*lens.x+up*lens.y;
+      rd=normalize(target-camera);
+    }
+    vec3 origin=camera,result=vec3(0.),weight=vec3(1.);
+    float clearance=1.,glow=0.,alpha=1.;
+    guide=vec4(0.,1.,0.,-12.);
+    bool floorRay=false;
+    for(int bounce=0;bounce<14;bounce++){
+      float floorT=studio==1&&rd.y<-.000001?(floorY-origin.y)/rd.y:1e10;
+      float t=0.,end=min(floorT,8.);
+      if(bound>0.){
+        float b=dot(origin,rd),disc=b*b+bound*bound-dot(origin,origin);
+        if(disc<0.)t=9.;
+        else {float halfWidth=sqrt(disc);t=max(0.,-b-halfWidth);end=min(end,halfWidth-b);}
+      }
       bool hit=false;
-      float t=0.;
+      vec3 p=origin;
+      float e=.001;
+      int steps=0;
       for(int i=0;i<180;i++){
-        if(t>min(floorT,8.))break;
-        vec3 p=origin+t*rd;
-        float e=max(.00000022,(t+.015*camDistance)*.46*scale/refH);
+        if(t>end)break;
+        p=origin+t*rd;
+        e=max(.00000022,(t+.015*camDistance)*.46*scale/refH);
         float dist=field(p);
-        if(dist<e){
-          hit=true;
-          vec3 surface=shade(p,rd,e,i,trap);
-          result=mix(result,surface,reflectivity);
-          break;
-        }
+        if(dist<e){steps=i;hit=true;break;}
         if(material==MAT_NEON)clearance=min(clearance,dist);
         t+=dist*.85;
       }
-      if(pass==1||hit)break;
-      if(material==MAT_NEON)glow=.55*exp(-clearance*16.);
+      if(hit){
+        vec3 surface=shade(p,rd,e,steps,trap);
+        vec3 n=surfaceNormal;
+        if(bounce==0)guide=vec4(n,t*dot(rd,forward));
+        if(floorRay){result*=1.-weight.x;floorRay=false;}
+        result+=weight*surface;
+        if(bounce>=bounces)break;
+        vec3 diffuse=normalize(n+vec3(rand()-.5,rand()-.5,rand()-.5)*1.1);
+        float polished=clamp(surfaceA.y+.5*(1.-surfaceA.x),0.,1.);
+        if(rand()<polished){
+          rd=normalize(reflect(rd,n)+diffuse*surfaceA.x*surfaceA.x);
+          weight*=.46*mix(vec3(.38),tint,surfaceA.y);
+        }else{
+          rd=diffuse;
+          weight*=.42*tint*(1.-surfaceA.w);
+        }
+        if(dot(rd,n)<=0.||max(max(weight.x,weight.y),weight.z)<.003)break;
+        origin=p+n*e*5.;
+        continue;
+      }
+      if(bounce==0){
+        guide.w=-min(floorT,12.)*dot(rd,forward);
+        if(cutout){alpha=0.;break;}
+        if(material==MAT_NEON)glow=.55*exp(-clearance*16.);
+      }
       if(studio==0){
         result=(vec3(4,7,12)+vec3(9,17,21)/(1.+9.*dot(uv,uv)))/255.;
         break;
       }
-      origin=camera+floorT*rd;
+      if(bounce>0&&floorT>10.)break;
+      origin+=floorT*rd;
       origin.y=floorY;
-      result=backdrop(origin,rd,reflectivity);
+      float reflectivity=0.;
+      vec3 bg=backdrop(origin,rd,reflectivity);
+      if(bounce>0){result+=weight*bg;break;}
+      result=bg;
       if(reflectivity<=0.)break;
-      floorT=1e10;
+      weight=vec3(reflectivity);
+      floorRay=true;
       rd.y=-rd.y;
     }
-    color=vec4(studio==1?develop(result,gl_FragCoord.xy/vec2(w,h)-.5):result+glow*p1/255.,1.);
+    color=vec4(linearPass?clamp(result,0.,64.):studio==1?develop(result,pixel/frame.xy-.5):result+glow*p1/255.,alpha);
   }
-  `)
+  `
+
+function createGPU(canvas) {
+  const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})
+  if(!gl)return
+  const program=gl.createProgram()
+  function shader(type,source){
+    const sh=gl.createShader(type)
+    gl.shaderSource(sh,'#version 300 es\n'+source)
+    gl.compileShader(sh)
+    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh))
+    gl.attachShader(program,sh)
+  }
+  shader(gl.VERTEX_SHADER,`void main(){
+    gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
+  }`)
+  shader(gl.FRAGMENT_SHADER,studioShader)
   gl.linkProgram(program)
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
   gl.useProgram(program)
@@ -539,10 +595,74 @@ function createGPU(canvas) {
     if(!uniforms.has(k))uniforms.set(k,gl.getUniformLocation(program,k))
     return uniforms.get(k)
   }
-  const draw=s=>{
+  const draw=(s,offscreen=false)=>{
+    if(!offscreen){
     if(canvas.width!==s.w)canvas.width=s.w
     if(canvas.height!==s.h)canvas.height=s.h
     gl.viewport(0,0,s.w,s.h)
+    }
+    configureShader(s,gl,loc)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+  }
+  const info=gl.getExtension('WEBGL_debug_renderer_info')
+  draw.device=info?gl.getParameter(info.UNMASKED_RENDERER_WEBGL):"GPU"
+  draw.software=!!info&&/swiftshader|llvmpipe|softpipe|software rasterizer/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+  if(gl.getExtension('EXT_color_buffer_float')){
+    const maskTexture=gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D,maskTexture)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,1,1,0,gl.RED,gl.UNSIGNED_BYTE,new Uint8Array([255]))
+    const target=gl.createFramebuffer()
+    const attachments=[gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]
+    const textures=attachments.map(()=>gl.createTexture())
+    let width=0,height=0
+    draw.sample=(s,from,rows,mask)=>{
+      gl.bindFramebuffer(gl.FRAMEBUFFER,target)
+      try{
+        if(width!==s.w||height<rows){
+          width=s.w;height=rows
+          textures.forEach((t,i)=>{
+            gl.bindTexture(gl.TEXTURE_2D,t)
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,width,height,0,gl.RGBA,gl.FLOAT,null)
+            gl.framebufferTexture2D(gl.FRAMEBUFFER,attachments[i],gl.TEXTURE_2D,t,0)
+          })
+          gl.drawBuffers(attachments)
+          if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Floating point framebuffer unavailable')
+        }
+        gl.viewport(0,0,s.w,rows)
+        gl.bindTexture(gl.TEXTURE_2D,maskTexture)
+        if(mask)gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,s.w,rows,0,gl.RED,gl.UNSIGNED_BYTE,mask)
+        draw({...s,strip:from,linear:true,masked:!!mask},true)
+        const buffers=attachments.map(a=>{
+          const buffer=new Float32Array(s.w*rows*4)
+          gl.readBuffer(a)
+          gl.readPixels(0,0,s.w,rows,gl.RGBA,gl.FLOAT,buffer)
+          return buffer
+        })
+        if(gl.isContextLost()||gl.getError())throw Error('WebGL sample failed')
+        return buffers
+      }finally{gl.bindFramebuffer(gl.FRAMEBUFFER,null)}
+    }
+  }
+  return draw
+}
+
+function configureShader(s,gl,loc){
+    const pass=s.pass||0, multi=s.linear&&s.samples>1
+    const dx=multi?(pass+1)*.754877666%1-.5:0,dy=multi?(pass+1)*.569840291%1-.5:0
+    const radius=multi&&s.dof?s.distance*.025*(s.focal/32)**2/s.aperture*Math.sqrt((pass+1)*.618034%1):0
+    gl.uniform4fv(loc('frame'),[s.frameWidth||s.w,s.frameHeight||s.h,s.left||0,s.top||0])
+    gl.uniform4fv(loc('jitter'),[dx,dy,0,0])
+    gl.uniform4fv(loc('lens'),[radius*Math.cos(pass*2.4),radius*Math.sin(pass*2.4),radius?s.focus*s.distance:0,0])
+    gl.uniform1f(loc('strip'),s.strip||0)
+    gl.uniform1f(loc('sequence'),pass)
+    gl.uniform1f(loc('bound'),marchRadius(s))
+    gl.uniform1i(loc('linearPass'),s.linear?1:0)
+    gl.uniform1i(loc('masked'),s.masked?1:0)
+    gl.uniform1i(loc('cutout'),s.transparent?1:0)
+    gl.uniform1i(loc('bounces'),s.linear?s.bounces||0:0)
     if(s.kind===7)gl.uniform3fv(loc('boxSettings'),mandelboxSettings(s.variant))
     if(s.kind===6){
       const balls=gasketSpheres(s.iterations,s.variant)
@@ -579,6 +699,11 @@ function createGPU(canvas) {
       gl.uniform1i(loc('panelCount'),room.panels.length)
       gl.uniform4fv(loc('panels[0]'),room.panels.flatMap(p=>p.slice(0,4)))
       gl.uniform3fv(loc('energy[0]'),room.panels.flatMap(p=>p.slice(4)))
+      if(multi)sources.forEach((src,i)=>{
+        const size=s.sizes[i]
+        src[0]+=size*((pass*.618034+i*.43+.25)%1-.5)
+        src[2]+=size*((pass*.414214+i*.61+.75)%1-.5)
+      })
       gl.uniform4fv(loc('sources[0]'),sources.flat())
       gl.uniform3fv(loc('lightColors[0]'),colors.flat())
     }
@@ -588,9 +713,4 @@ function createGPU(canvas) {
     for(const k of ['studio','variant','kind','iterations'])gl.uniform1i(loc(k),+s[k])
     for(const k of ['eye','forward','right','up'])gl.uniform3fv(loc(k),s[k])
     s.palette.forEach((p,i)=>gl.uniform3fv(loc('p'+i),p))
-    gl.drawArrays(gl.TRIANGLES,0,3)
-  }
-  const info=gl.getExtension('WEBGL_debug_renderer_info')
-  draw.software=!!info&&/swiftshader|llvmpipe|softpipe|software rasterizer/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
-  return draw
-}
+ }
