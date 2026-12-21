@@ -1,6 +1,6 @@
 # Forma · 3D Fractal Explorer
 
-[**Open Forma in your browser**](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) · [**Download Forma.html**](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest/download/Forma.html) · [Release notes](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest)
+[**Open Forma in your browser**](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) · [**Download the offline ZIP**](https://github.com/ikelaiah/webgl-3d-fractal-explorer/archive/refs/tags/v0.2.0.zip) · [Release notes](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest)
 
 Explore 15 fractal families with three variations each. Orbit and zoom in **Normal**, then switch to **Studio** to light the sculpture, adjust its material and render a still or turntable. Rendering runs on your device.
 
@@ -11,7 +11,7 @@ Explore 15 fractal families with three variations each. Orbit and zoom in **Norm
 ## Getting started
 
 - **Online** — Open the [live app](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) in a current desktop or mobile browser.
-- **Offline** — Download `Forma.html` from the [latest release](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest) and open it in a browser. The file includes the scripts, previews and nine HDR lighting maps.
+- **Offline** — On the [v0.2.0 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.0), choose **Source code (zip)** under **Assets**. Extract `Forma.html` and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
 - **From source** — Clone the repository or extract the source ZIP, then open `index.html` from the repository root. Keep the accompanying files and folders together. No package installation, build step or server is required.
 
 For a first Studio render, choose **Shape → Apollonian gasket**. It opens in white porcelain. Drag to orbit, then try **Lighting → Preset → Dramatic**. Leave quality on **Interactive** while composing, switch to **Photo** to refine, and use **Save image** to export.
