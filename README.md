@@ -1,6 +1,6 @@
 # Forma · 3D Fractal Explorer
 
-[**Open Forma in your browser**](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) · [**Download the offline ZIP**](https://github.com/ikelaiah/webgl-3d-fractal-explorer/archive/refs/tags/v0.2.0.zip) · [Release notes](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest)
+[**Open Forma in your browser**](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) · [**Download the offline ZIP**](https://github.com/ikelaiah/webgl-3d-fractal-explorer/archive/refs/tags/v0.2.1.zip) · [Release notes](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest)
 
 Explore 15 fractal families with three variations each. Orbit and zoom in **Normal**, then switch to **Studio** to light the sculpture, adjust its material and render a still or turntable. Rendering runs on your device.
 
@@ -8,10 +8,16 @@ Explore 15 fractal families with three variations each. Orbit and zoom in **Norm
 | --- | --- |
 | ![Mandelbulb with the Verdigris palette on a dark background](examples/normal.png) | ![The same Mandelbulb floating above the shadowed studio floor](examples/studio.png) |
 
+## What changed in v0.2.1
+
+Forma starts in **Normal**. Choosing a fractal now keeps your current viewing mode across all 15 shapes. If you turn on **Studio**, it stays on as you browse the gallery. Saved scenes still restore the mode you saved.
+
+The Apollonian gasket keeps its white porcelain preset in either mode.
+
 ## Getting started
 
 - **Online** — Open the [live app](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) in a current desktop or mobile browser.
-- **Offline** — On the [v0.2.0 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.0), choose **Source code (zip)** under **Assets**. Extract `Forma.html` and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
+- **Offline** — On the [v0.2.1 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.1), choose **Source code (zip)** under **Assets**. Extract [`Forma.html`](https://github.com/ikelaiah/webgl-3d-fractal-explorer/blob/v0.2.1/Forma.html) and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
 - **From source** — Clone the repository or extract the source ZIP, then open `index.html` from the repository root. Keep the accompanying files and folders together. No package installation, build step or server is required.
 
 For a first Studio render, choose **Shape → Apollonian gasket**. It opens in white porcelain. Click **Studio** or press **S**, drag to orbit, then try **Lighting → Preset → Dramatic**. Leave quality on **Interactive** while composing, switch to **Photo** to refine, and use **Save image** to export.
@@ -127,7 +133,7 @@ The diagnostic layers visualize individual components. Their sum can differ from
 
 ## Fractal gallery
 
-Forma starts in **Normal**. Switching between any of the 15 shapes keeps your chosen mode, including **Studio**. Press **S** to switch modes. Opening a saved scene restores its saved mode. The [Apollonian gasket](#3d-apollonian-gasket) also starts with a neutral palette and white porcelain.
+Press **S** to switch between Normal and Studio for any shape. Use **Variation** below the gallery to try the three versions of each fractal.
 
 | Shape | Geometry | Variations |
 | --- | --- | --- |
