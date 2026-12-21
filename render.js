@@ -12,7 +12,40 @@ const materials={
   black:     {name:'Black porcelain',   tint:[.013,.017,.021],diffuse:.8,gloss:115, shine:1.95,mirror:.026,edge:.3},
   satin:     {name:'Satin ceramic',     tint:[.98,.96,.92], diffuse:1.1, gloss:11,  shine:.18, mirror:0,   edge:.07},
   neon:      {name:'Neon emissive',     tint:[1,1,1],       diffuse:.1,  gloss:60,  shine:.12, mirror:0,   edge:0},
-  copper:    {name:'Copper',            tint:[1,.32,.15],   diffuse:.31, gloss:128, shine:2.6, mirror:.78, edge:.09,metal:true}
+  copper:    {name:'Copper',            tint:[1,.32,.15],   diffuse:.31, gloss:128, shine:2.6, mirror:.78, edge:.09,metal:true},
+  marble:    {name:'Carrara marble',    tint:[.94,.935,.91],diffuse:1.1,gloss:80, shine:.6, mirror:.04,edge:.12},
+  stone:     {name:'Travertine',        tint:[.78,.57,.36],diffuse:1.1,gloss:12,shine:.12,mirror:0,edge:.06},
+  aluminium: {name:'Brushed aluminium', tint:[.8,.85,.9],diffuse:.32,gloss:75,shine:1.7,mirror:.66,edge:.1,metal:true},
+  titanium:  {name:'Titanium',          tint:[.36,.42,.51],diffuse:.38,gloss:56,shine:1.4,mirror:.55,edge:.11,metal:true},
+  rose:      {name:'Rose gold',         tint:[1,.49,.39],diffuse:.25,gloss:155,shine:2.5,mirror:.84,edge:.09,metal:true},
+  platinum:  {name:'Platinum',          tint:[.88,.84,.77],diffuse:.16,gloss:170,shine:2.8,mirror:.92,edge:.1,metal:true},
+  crystal:   {name:'Clear crystal',     tint:[.91,.98,1],diffuse:.13,gloss:240,shine:2.8,mirror:.35,edge:.8},
+  smoke:     {name:'Smoked glass',      tint:[.2,.24,.31],diffuse:.19,gloss:180,shine:2.1,mirror:.19,edge:.52},
+  amber:     {name:'Amber',             tint:[1,.33,.035],diffuse:.8,gloss:120,shine:1.55,mirror:.12,edge:.36},
+  wax:       {name:'Translucent wax',   tint:[1,.74,.47],diffuse:1.2,gloss:22,shine:.28,mirror:.02,edge:.16},
+  clay:      {name:'Terracotta',        tint:[.68,.18,.075],diffuse:1.1,gloss:9,shine:.1,mirror:0,edge:.05},
+  velvet:    {name:'Velvet',            tint:[.26,.012,.039],diffuse:.86,gloss:9,shine:.15,mirror:0,edge:.66},
+  carbon:    {name:'Carbon fibre',      tint:[.047,.058,.077],diffuse:.6,gloss:78,shine:.82,mirror:.2,edge:.24},
+  holo:      {name:'Holographic metal', tint:[.89,.94,1],diffuse:.23,gloss:130,shine:2.3,mirror:.82,edge:.14,metal:true},
+  concrete:  {name:'Matte concrete',    tint:[.46,.445,.43],diffuse:1,gloss:7,shine:.09,mirror:0,edge:.05}
+}
+
+// Roughness, metalness, specular level, transmission, IOR, texture, coat, emission, scattering.
+const surfaceDefaults={
+  classic:[.48,0,.38,0,1.5,0,0,0,0], porcelain:[.23,0,.52,0,1.53,.04,.56,0,.08],
+  chrome:[.075,1,1,0,1.5,.015,.1,0,0], gold:[.29,.96,.94,0,1.5,.72,.08,0,0],
+  obsidian:[.14,.12,.56,0,1.55,.12,.48,0,0], glass:[.48,0,.6,.81,1.46,.32,.04,0,.11],
+  jade:[.32,0,.44,.09,1.61,.49,.24,0,.7], pearl:[.25,.22,.62,0,1.54,.06,.64,0,.15],
+  black:[.22,0,.53,0,1.53,.03,.54,0,0], satin:[.58,0,.35,0,1.5,.1,.08,0,0],
+  neon:[.31,0,.22,0,1.45,0,.06,2.4,0], copper:[.25,1,.95,0,1.5,.19,.22,0,0],
+  marble:[.31,0,.48,0,1.52,.84,.27,0,.2], stone:[.76,0,.32,0,1.5,.88,.02,0,.035],
+  aluminium:[.33,.96,.89,0,1.5,.91,.03,0,0], titanium:[.39,.95,.86,0,1.5,.36,.08,0,0],
+  rose:[.18,.98,.99,0,1.5,.075,.19,0,0], platinum:[.145,1,.92,0,1.5,.07,.04,0,0],
+  crystal:[.045,0,.63,.97,1.62,.005,.1,0,0], smoke:[.13,0,.63,.86,1.54,.025,.08,0,0],
+  amber:[.19,0,.52,.62,1.56,.36,.22,0,.24], wax:[.53,0,.33,.12,1.43,.16,.03,0,.94],
+  clay:[.83,0,.28,0,1.5,.52,0,0,.05], velvet:[.92,0,.18,0,1.4,.54,0,0,.1],
+  carbon:[.29,.38,.45,0,1.5,.91,.6,0,0], holo:[.19,.97,.95,0,1.5,.3,.23,0,0],
+  concrete:[.88,0,.25,0,1.5,.79,0,0,0]
 }
 
 function appearance(s){
@@ -27,7 +60,8 @@ function appearance(s){
   ]
   return {finish,id,sources,colors:[s.keyColor??white,s.fillColor??white,s.rimColor??white],
     top:s.backgroundTop??[.34,.38,.45],bottom:s.backgroundBottom??[.72,.75,.8],
-    floor:-(s.height??1.55),reflection:s.reflection??0,occlusion:s.studio?(s.occlusion??1):1,
+    // Taller plinths lower the floor once the top reaches the sculpture.
+    floor:-Math.max(s.height??1.55,s.pedestal&&s.pedestal!=='None'?1.35+(s.pedestalHeight??.22):0),reflection:s.reflection??0,occlusion:s.studio?(s.occlusion??1):1,
     exposure:2**(s.exposure??0),contrast:s.contrast??1,
     sharpness:1/(.012+.22*softness)}
 }
@@ -89,7 +123,8 @@ function mandelboxSettings(variant){
 function renderer(s) {
   const {studio,lift=0,variant,twist,julia,kind,power,iterations,eye,forward,right,up,scale,palette,light,w,h,refH=h,offsetX=0,offsetY=0,thumb}=s
   const {abs,min,max,sqrt,sin,cos,acos,atan2,pow,log,exp}=Math
-  const {finish,id,sources,colors,top,bottom,floor,reflection,occlusion,exposure,contrast,sharpness}=appearance(s)
+  const look=appearance(s)
+  const {finish,id,sharpness}=look
   const balls=kind===6?gasketSpheres(iterations,variant):null
   const box=kind===7?mandelboxSettings(variant):null
   let trap
@@ -415,7 +450,7 @@ function renderer(s) {
   }
   // March from the actual shading point toward each light. The smallest
   // angular clearance along this segment estimates the shadow penumbra.
-  function visibility(x,y,z,lx,ly,lz,range,e){
+  function visibility(x,y,z,lx,ly,lz,range,e,hard=false){
     const b=x*lx+y*ly+z*lz
     // Allow room for a broad penumbra beyond the object silhouette.
     const disc=b*b+(kind>=7||sharpness<10?9:2.56)-x*x-y*y-z*z
@@ -424,65 +459,17 @@ function renderer(s) {
     let t=max(e*3,-b-edge),vis=1
     for(let i=0;i<48&&t<end;i++){
       const d=field(x+t*lx,y+t*ly,z+t*lz)
-      vis=min(vis,sharpness*d/t)
+      vis=min(vis,(hard?300:sharpness)*d/t)
       if(vis<.015)return 0
       t+=max(d,e*.5)
     }
     return vis*vis*(3-2*vis)
   }
-  // RGB light accumulated separately for diffuse and glossy response.
+  if(studio){
+    const make=typeof module==="undefined"?studioRenderer:module.exports.studioRenderer
+    return make({...s,properties:s.properties??surfaceDefaults[id]},look,{field,trace,visibility,ray})
+  }
   const diffuse=[0,0,0],glossy=[0,0,0]
-  function illuminate(x,y,z,a,b,c,dir,e,ground){
-    diffuse.fill(0);glossy.fill(0)
-    for(let i=0;i<3;i++){
-      const source=sources[i]
-      if(!source[3])continue
-      let lx=source[0]-x,ly=source[1]-y,lz=source[2]-z
-      const r2=max(.04,lx*lx+ly*ly+lz*lz),r=sqrt(r2)
-      lx/=r;ly/=r;lz/=r
-      const cosine=a*lx+b*ly+c*lz
-      const wrapped=id==='jade'||id==='glass'
-      const lambert=wrapped&&!ground?(cosine+.35)/1.35:cosine
-      if(lambert<=0)continue
-      const vis=visibility(x+2*e*a,y+2*e*b,z+2*e*c,lx,ly,lz,r,e)
-      const power=source[3]*vis/r2
-      let spec=0
-      if(!ground&&cosine>0){
-        const hx=lx-dir[0],hy=ly-dir[1],hz=lz-dir[2]
-        const half=max(0,(a*hx+b*hy+c*hz)/max(1e-8,sqrt(hx*hx+hy*hy+hz*hz)))
-        spec=finish.shine*pow(half,finish.gloss)
-        if(id==='porcelain'||id==='black')spec+=.24*pow(half,22)
-      }
-      for(let l=0;l<3;l++){
-        const flux=power*colors[i][l]
-        diffuse[l]+=flux*lambert
-        glossy[l]+=flux*spec
-      }
-    }
-  }
-  function display(channel){
-    if(!studio)return channel
-    return max(0,(channel*sqrt(exposure)-.5)*contrast+.5)
-  }
-  function backdrop(dir,floorT,pixels,k){
-    const x=eye[0]+floorT*dir[0],z=eye[2]+floorT*dir[2]
-    const radius=sqrt(x*x+z*z)
-    const sky=min(1,max(0,.38-1.45*dir[1]))
-    const blend=min(1,max(0,(radius-3)/5))
-    const ground=1-blend*blend*(3-2*blend)
-    if(ground>0)illuminate(x,floor,z,0,1,0,dir,.001,true)
-    for(let l=0;l<3;l++){
-      let value=top[l]+(bottom[l]-top[l])*sky
-      if(ground>0){
-        const energy=.22-.08/(1+radius*radius)+.84*diffuse[l]
-        const tone=1.15*sqrt(energy/(1+.4*energy))*(1-.14/(1+radius*radius))
-        value+=(bottom[l]*tone-value)*ground
-      }
-      pixels[k+l]=255*display(value)
-    }
-    pixels[k+3]=255
-    return ground*reflection
-  }
   // Analytic studio cards give a stable reflected horizon and strip highlights
   // during camera motion without tracing recursive rays through the fractal.
   function environment(x,y,z){
@@ -503,11 +490,9 @@ function renderer(s) {
       ao+=max(0,1-field(x+a*r,y+b*r,z+c*r)/r)
     }
     const facing=min(1,max(0,-a*dir[0]-b*dir[1]-c*dir[2]))
-    const ambient=max(.12,1-ao*.17*occlusion)
+    const ambient=max(.12,1-ao*.17)
     const f=min(2,max(0,q*2.45+.24*sin(8*y+5*x+3*z)+.15)),idx=min(1,f|0)
-    if(studio){
-      illuminate(x,y,z,a,b,c,dir,e,false)
-    }else{
+    {
       const lx=-.55*right[0]-.44*dir[0],ly=.72-.44*dir[1],lz=-.55*right[2]-.44*dir[2]
       const n=sqrt(lx*lx+ly*ly+lz*lz),diff=max(0,lx*a+ly*b+lz*c)
       const sun=diff>0?visibility(x+2*e*a,y+2*e*b,z+2*e*c,lx/n,ly/n,lz/n,4,e):0
@@ -532,20 +517,21 @@ function renderer(s) {
     for(let l=0;l<3;l++){
       const base=(palette[idx][l]*(1-f+idx)+palette[idx+1][l]*(f-idx))/255
       let pigment=finish.tint[l]*base*base
-      if(id==='pearl')pigment*=.77+.32*cos(10*facing+2.094395*l+1.7*ry)
+      if(id==='pearl'||id==='holo')pigment*=.77+.32*cos(10*facing+2.094395*l+1.7*ry)
       const irradiance=(.24+.12*b)*ambient+diffuse[l]*(.45+.55*ambient)
       let shine=glossy[l]+finish.mirror*env+finish.edge*edge
       if(finish.metal)shine*=finish.tint[l]*(.16+.84*base)*grain
+      if(id==='holo')shine*=.55+.45*cos(21*facing+2.094395*l+4*ry)
       if(id==='obsidian'||id==='black')shine*=.55+.45*base
       let linear=pigment*finish.diffuse*irradiance+shine*ambient
       if(id==='jade')linear+=pigment*(.3+.55*thin+.25*(1-facing))*(.35+.65*ambient)
       if(id==='glass'){
-        const through=studio?top[l]+(bottom[l]-top[l])*frost:.2+.14*frost
+        const through=.2+.14*frost
         linear+=(.15+through*through)*(.2+.8*pigment)*(.5+.5*ambient)*(1-edge)
       }
       if(id==='neon')linear+=pigment*(1.35+3.8*(1-facing))*(.65+.35*ambient)
       const tone=sqrt(linear/(1+(id==='porcelain' ? .92 : .66)*linear))
-      pixels[k+l]=pixels[k+l]*(1-mix)+255*display(tone)*mix
+      pixels[k+l]=pixels[k+l]*(1-mix)+255*tone*mix
     }
     pixels[k+3]=255
   }
@@ -554,24 +540,15 @@ function renderer(s) {
     for(let j=start;j<end;j++)for(let i=0;i<w;i++){
       const k=((j-start)*w+i)*4
       const u=(i+.5+offsetX-w/2)*scale/h,v=(.5-(j+.5+offsetY)/h-lift)*scale,dir=ray(u,v)
-      const floorT=studio&&dir[1]<0?(floor-eye[1])/dir[1]:1e10
-      const hit=trace(dir,false,eye,min(8,floorT))
-      if(depth)depth[k>>2]=(hit?hit[6]:studio?-min(floorT,12):0)/sqrt(1+u*u+v*v)
+      const hit=trace(dir)
+      if(depth)depth[k>>2]=hit?hit[6]/sqrt(1+u*u+v*v):0
       if(hit){
         shade(hit,dir,pixels,k,1)
         continue
       }
-      if(s.sample||thumb)continue
+      if(s.sample||thumb||s.transparent)continue
       const glow=id==='neon' ? .55*exp(-clearance*16):0
-      if(studio){
-        const reflectivity=backdrop(dir,floorT,pixels,k)
-        if(reflectivity>0){
-          const origin=[eye[0]+floorT*dir[0],floor,eye[2]+floorT*dir[2]]
-          dir[1]*=-1
-          const reflected=trace(dir,false,origin)
-          if(reflected)shade(reflected,dir,pixels,k,reflectivity)
-        }
-      }else{
+      {
         const g=1/(1+9*(u*u+v*v)/(scale*scale))
         pixels[k]=4+9*g;pixels[k+1]=7+17*g;pixels[k+2]=12+21*g;pixels[k+3]=255
       }
@@ -582,4 +559,7 @@ function renderer(s) {
   return {tile,pick:(u,v)=>trace(ray(u,v),true)?.slice(0,3)}
 }
 
-if(typeof module!=="undefined")module.exports=renderer
+if(typeof module!=="undefined"){
+  const studio=require('./studio.js')
+  module.exports=Object.assign(renderer,{materials,surfaceDefaults,...studio})
+}

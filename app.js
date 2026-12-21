@@ -152,7 +152,7 @@ const lights=['Key','Fill','Rim'].map((name,index)=>{
   $('#sourceSelect').append(button)
   const position=['X','Y','Z'].map((axis,i)=>
     bind(slider(name+' '+axis,i===1?0:-6,6,defaults[key][2+i],'',panel,.05),p=>p[key][2+i]))
-  return {key,strength,color,position}
+  return {key,strength,color,position,panel}
 })
 function control(name,key,min,max,unit='%',parent='#ground',step=1){
   return bind(slider(name,min,max,defaults[key],unit,$(parent),step),p=>p[key])
@@ -175,7 +175,9 @@ function showBackground(){
   sky[0].parentElement.firstChild.textContent=background.value==='Solid'?'Color':'Top'
 }
 background.onchange=()=>{showBackground();editLighting()}
+let editor
 function applyPreset(name){
+  editor?.resetSet()
   preset.value=name
   for(const {input,get} of bindings){
     input.value=get(presets[name])
@@ -185,6 +187,8 @@ function applyPreset(name){
   showBackground()
 }
 applyPreset('Product photography')
+editor=createStudioControls()
+editor.mode(false)
 preset.onchange=()=>{applyPreset(preset.value);request()}
 $('#resetLights').onclick=()=>{applyPreset('Product photography');request()}
 $('#openStudio').onclick=()=>setStudio(true)
@@ -228,7 +232,7 @@ twist.oninput=()=>{
 twist.ondblclick=()=>{twist.value=0;twist.oninput()}
 const add=(a,b,t)=>a.map((x,i)=>x+b[i]*t)
 function scene(){
-  const lighting=studio?studioSettings():{}
+  const lighting=studio?{...studioSettings(),...editor.snapshot()}:{}
   // Keep the studio camera above its floor without limiting close orbits.
   if(studio){
     const limit=Math.asin(Math.max(-1,Math.min(1,(.1-lighting.height-center[1])/distance)))
@@ -242,7 +246,7 @@ function scene(){
   const width=shapes[kind].width
   const shift=(studio ? .078 : 0)+(compact ? .045 : 0)
   return {studio,material,...lighting,lift:shift/zoom,key:[studio,kind,variant,twist.value,power.value,detail.value,light.value,material,theme,JSON.stringify(lighting)].join('/'),variant,julia:julias[variant],twist:+twist.value*Math.PI/180,forward,right,up,distance,eye:add(center,forward,-distance),kind,power:+power.value,iterations:+detail.value+Math.floor(Math.log2(zoom)*(kind===0?2:1)),
-    scale:Math.max(studio?1.12:.87,Math.min(1.36,(studio?570:480)/view.clientHeight),width,width/aspect),light:light.value/100,
+    scale:Math.max(studio?1.12:.87,Math.min(1.36,(studio?570:480)/view.clientHeight),width,width/aspect)*(studio?32/lighting.focal:1),light:light.value/100,
     palette:themes[theme].slice(1).map(c=>c.slice(1).match(/../g).map(v=>parseInt(v,16)))}
 }
 function select(container,index){
@@ -255,6 +259,7 @@ function setTheme(i){
 }
 function setMaterial(id){
   material=id
+  editor.finish(id)
   $('#finishName').value=materials[id].name
   select('#materials',Object.keys(materials).indexOf(id))
 }
@@ -312,7 +317,7 @@ for(const [id,finish] of Object.entries(materials)){
   b.title=finish.name;b.setAttribute('aria-label',finish.name)
   c.width=c.height=72
   const color=id==='neon'?[46,233,203]:[255,255,255]
-  const sample={...scene(),material:id,sample:true,studio:true,eye:[0,0,3.85],forward:[0,0,-1],
+  const sample={...scene(),material:id,properties:surfaceDefaults[id],sample:true,studio:true,eye:[0,0,3.85],forward:[0,0,-1],
     right:[1,0,0],up:[0,1,0],w:72,h:72,scale:.62,lift:0,palette:[color,color,color]}
   const pixels=renderer(sample).tile(0,72)
   c.getContext('2d').putImageData(new ImageData(pixels,72),0,0)
@@ -356,67 +361,77 @@ surface.addEventListener('webglcontextrestored',()=>{
 if(new URLSearchParams(location.search).get('renderer')!=='cpu')init()
 manual=!gpu||gpu.software
 updateEngine()
-const workerURL=URL.createObjectURL(new Blob(['const materials='+JSON.stringify(materials)+'\n',appearance.toString(),'\n',mandelboxSettings.toString(),'\n',gasketSpheres.toString(),'\n',renderer.toString(),`
+const workerData='const materials='+JSON.stringify(materials)+',surfaceDefaults='+JSON.stringify(surfaceDefaults)+',studios='+JSON.stringify(studios)+'\n'
+const workerURL=URL.createObjectURL(new Blob([workerData,develop.toString(),'\n',studioRenderer.toString(),'\n',appearance.toString(),'\n',mandelboxSettings.toString(),'\n',gasketSpheres.toString(),'\n',renderer.toString(),`
 onmessage=({data:{id,s,start,end}})=>{
  const depth=new Float32Array(s.w*(end-start))
- const pixels=renderer(s).tile(start,end,depth)
+ const render=renderer(s)
+ const pixels=s.linear?render.linearTile(start,end,depth):render.tile(start,end,depth)
  postMessage({id,start,pixels,depth},[pixels.buffer,depth.buffer])
 }`],{type:'text/javascript'}))
 const pool=[]
 const threads=Math.min(12,Math.max(2,(navigator.hardwareConcurrency||4)-1))
 const motion=createMotionBuffer(view,ctx)
 let job,serial=0,frame,timer,lastTick=0,current
+const output=createOutput()
 let cpuPixels=16000,gpuPixels=650000,phase=0
 function dispatch(worker){
-  if(worker.busy||!job||job.next>=job.s.h)return
+  if(worker.busy||!job||job.next>=job.to)return
   const {id,s,next:start}=job
   const rows=s.preview?Math.ceil(s.h/(2*threads)):Math.max(1,Math.floor(1800/s.w))
-  const end=job.next=Math.min(start+rows,s.h)
+  const end=job.next=Math.min(start+rows,job.to)
   worker.busy=true
   worker.postMessage({id,s,start,end})
 }
 function receive({data:{id,start,pixels,depth}}){
   this.busy=false
   if(job?.id===id){
-    const pos=start*job.s.w
-    job.pixels.set(pixels,pos*4)
-    job.depths.set(depth,pos)
+    const pos=(start-job.from)*job.s.w
+    if(job.tile)job.tile(pixels,pos*4)
+    else job.pixels.set(pixels,pos*4)
+    job.depths?.set(depth,pos)
     job.done+=depth.length
-    if(job.done===job.depths.length){
+    job.update?.(job.done/job.total)
+    if(job.done===job.total){
       const ready=job
       job=null
-      finish(ready)
+      ready.finish(ready)
     }
   }
   dispatch(this)
 }
-function cpu(s){
+function cpu(s,{from=0,to=s.h,update,tile,exporting=false,finish:complete=finish}={}){
   while(pool.length<threads){
     const worker=new Worker(workerURL)
     pool.push(worker)
     worker.onmessage=receive
   }
-  const n=s.w*s.h
-  job={s,id:++serial,started:performance.now(),next:0,done:0,
-    pixels:new Uint8ClampedArray(n*4),depths:new Float32Array(n)}
+  const n=s.w*(to-from)
+  job={s,id:++serial,started:performance.now(),next:from,from,to,done:0,update,tile,total:n,finish:complete,
+    pixels:tile?null:new Uint8ClampedArray(n*4),depths:exporting?null:new Float32Array(n)}
   pool.forEach(dispatch)
 }
-function finish(ready){
+function publish(ready){
   const {s,pixels}=ready
-  motion.remember(ready)
+  if(!s.ortho)motion.remember({s,pixels,depths:ready.depths})
+  if(view.width!==s.w)view.width=s.w
+  if(view.height!==s.h)view.height=s.h
+  ctx.putImageData(new ImageData(pixels,s.w),0,0)
+  surface.hidden=true
+}
+function finish(ready){
+  const {s}=ready
   if(s.preview){
+    if(s.ortho)publish(ready)
+    else motion.remember(ready)
     const elapsed=performance.now()-ready.started
     if(elapsed>55||elapsed<30)cpuPixels=Math.max(6000,Math.min(90000,cpuPixels*(elapsed>55?.8:1.14)))
     // The animation loop will project these samples at the latest pose.
     if(frame)return
-    if(motion.present(current))surface.hidden=true
+    if(!s.ortho&&motion.present(current))surface.hidden=true
     rest()
   }else{
-    // Publish complete images. A partially refined band across the image is distracting.
-    if(view.width!==s.w)view.width=s.w
-    if(view.height!==s.h)view.height=s.h
-    ctx.putImageData(new ImageData(pixels,s.w),0,0)
-    surface.hidden=true
+    publish(ready)
     if(s.intermediate)draw(false)
     else engine.classList.remove('busy')
   }
@@ -459,8 +474,8 @@ function tick(now){
   else if(!job)rest()
 }
 function draw(preview,intermediate=false){
-  const useGPU=gpu&&!manual&&zoom<800
   const s=scene(),w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
+  const useGPU=gpu&&!manual&&zoom<800&&(!studio||(preview&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
   const full=Math.min(devicePixelRatio,Math.sqrt((useGPU?3500000:1600000)/(w*h)))
   const budget=preview?(useGPU?gpuPixels:cpuPixels):intermediate?150000:Infinity
   const pixels=preview?2**(Math.round(Math.log2(budget)*2)/2):budget
@@ -469,6 +484,9 @@ function draw(preview,intermediate=false){
   Object.assign(s,{w:Math.max(1,Math.round(w*ratio)),h:Math.max(1,Math.round(h*ratio)),
     refW:Math.max(1,Math.round(w*full)),refH:Math.max(1,Math.round(h*full)),
     preview,intermediate,cpu:!useGPU,offsetX:0,offsetY:0})
+  if(studio&&(preview||intermediate)){
+    s.level=0;s.samples=1;s.bloom=0
+  }
   current=s
   const value=(zoom<100?zoom.toFixed(2):Math.round(zoom).toLocaleString('en-US'))+'×'
   if($('#factor').value!==value)$('#factor').value=value
@@ -488,12 +506,15 @@ function draw(preview,intermediate=false){
         s.offsetX=phase*.754877666%1-.5
         s.offsetY=phase*.569840291%1-.5
       }
-      cpu(s)
+      if(studio&&!preview&&!intermediate)output.begin(s)
+      else cpu(s)
     }
-    if(preview&&motion.present(s))surface.hidden=true
+    if(preview&&!s.ortho&&motion.present(s))surface.hidden=true
   }
 }
 function request(){
+  if(output.exporting)return
+  output.cancel()
   clearTimeout(timer)
   if(job&&!job.s.preview)job=null
   schedule()
@@ -501,6 +522,7 @@ function request(){
 document.addEventListener('visibilitychange',()=>{lastTick=0})
 function setStudio(enabled){
   studio=enabled
+  editor.mode(studio)
   $('#normalLight').hidden=studio
   $('#studioLights').hidden=!studio
   document.body.classList.toggle('studio',studio)
@@ -524,11 +546,7 @@ on('right',()=>toggle())
 $('[title="Show controls"]').onclick=()=>toggle()
 on('help',()=>$('dialog').showModal())
 on('full',()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen())
-on('camera',()=>{
-  const a=document.createElement('a')
-  a.download=(studio?'Forma-Studio-':'Forma-')+shapes[kind].name+'-'+shapes[kind].variants[variant]+'-'+themes[theme][0]+'-'+materials[material].name+'.png'
-  a.href=(surface.hidden?view:surface).toDataURL();a.click()
-})
+on('camera',output.open)
 spin.onchange=request
 function reset(){spin.checked=false;home();request()}
 on('reset',reset)
@@ -588,7 +606,7 @@ function advanceZoom(next){
     const depth=point?point.reduce((sum,p,i)=>sum+(p-s.eye[i])*s.forward[i],0):distance
     const step=1-zoom/next
     // Change the pivot without jumping the eye when the ray hits a new surface.
-    const pivot=Math.max(distance*.25,Math.min(distance*2,depth))
+    const pivot=s.ortho?distance:Math.max(distance*.25,Math.min(distance*2,depth))
     distance=Math.max(1e-12,pivot*(1-step))
     center=add(s.eye,s.forward,pivot)
     if(steering){
@@ -609,6 +627,7 @@ const pointers=new Map()
 let pinch
 view.oncontextmenu=e=>e.preventDefault()
 view.onpointerdown=e=>{
+  if(editor.focusAt(e)){e.preventDefault();return}
   view.setPointerCapture(e.pointerId);pointers.set(e.pointerId,e)
 }
 view.onlostpointercapture=e=>{pointers.delete(e.pointerId);pinch=null}
@@ -634,7 +653,8 @@ view.onpointermove=e=>{
   }else orbit(dx*.006,dy*.006)
 }
 window.onkeydown=e=>{
-  if(e.target.matches('select')||e.target.matches('input')&&e.key.startsWith('Arrow')||$('dialog').open||e.ctrlKey||e.metaKey)return
+  if(e.key==='Escape')editor.arm(false)
+  if(e.target.matches('select')||e.target.matches('input')&&e.key.startsWith('Arrow')||$('dialog[open]')||e.ctrlKey||e.metaKey)return
   if(e.repeat&&['s','z','h'].includes(e.key.toLowerCase()))return
   const action={s:()=>setStudio(!studio),z:auto.onclick,r:reset,h:()=>toggle(),'+':()=>magnify(2),'=':()=>magnify(2),'-':()=>magnify(.5),
     arrowleft:()=>orbit(-.1,0),arrowright:()=>orbit(.1,0),arrowup:()=>orbit(0,-.1),arrowdown:()=>orbit(0,.1)}[e.key.toLowerCase()]

@@ -179,3 +179,34 @@ input[type=range]{margin-block:10px 4px}
  #materials button{height:76px}
  #materials canvas{width:44px;height:44px}
 }
+
+/* Studio tools */
+#panels{margin:6px 9px 10px}
+#panels button{font-size:12px;padding:0 4px}
+#qualityRow{margin:0 18px 12px;font-size:13px;color:#adb9c8}
+#quality{width:154px;color:var(--mint);font-size:13px}
+#materials{margin-top:8px}
+#properties{border-bottom:1px solid var(--line)}
+#surfacePanel .range,#cameraPanel .range,#exportPanel .range{display:block;font-size:13px;margin:12px 0 4px}
+#cameraPanel label,#lighting label,#exportPanel label{font-size:13px}
+#cameraPanel output,#surfacePanel .range output,#exportPanel output{font:13px monospace;color:var(--mint)}
+#cameraPanel select,#exportPanel select{font-size:13px}
+#cameraPanel h2{border-top:1px solid var(--line);padding-top:16px}
+#cameraPanel input[type=range],#properties input[type=range]{margin:10px 0 5px}
+#lighting .variation{margin:10px 0}
+#lighting .adjust .variation{margin:6px 0}
+input[type=checkbox]:not(#spin){appearance:auto;accent-color:var(--mint);width:17px;height:17px}
+#renderStatus,#focusNotice{position:absolute;left:15px;top:15px;padding:10px 14px;background:#0d141bed;border:1px solid #ffffff24;border-radius:12px;font-size:12px;color:#eef6ff}
+#renderStatus{width:min(302px,calc(100% - var(--side) - 90px))}
+#cancelFocus{pointer-events:auto}
+#stopRender,#cancelFocus{font-size:12px;color:var(--mint);height:24px;width:auto}
+progress{display:block;width:100%;height:5px;accent-color:var(--mint);margin:6px 0}
+#pickFocus[aria-pressed=true],#exportStart{background:var(--mint);color:#07231e;font-weight:600}
+#exportPanel{width:min(400px,94vw)}
+#exportInfo{min-height:36px}
+#exportStart{height:40px}
+#focusNotice{pointer-events:none;color:var(--mint)}
+.focusing #view{cursor:crosshair}
+.focusing #renderStatus{display:none}
+#exportText{font-size:13px}
+@media(max-width:760px){#renderStatus{left:9px;top:10px}#focusNotice{font-size:11px;left:7px;max-width:75%}}

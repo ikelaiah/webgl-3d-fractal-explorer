@@ -18,6 +18,10 @@
 <button aria-controls="geometry" aria-pressed="true">Shape</button>
 <button aria-controls="surfacePanel" aria-pressed="false">Material</button>
 <button aria-controls="lighting" aria-pressed="false">Lighting</button>
+<button aria-controls="cameraPanel" aria-pressed="false">Camera</button>
+</div>
+<div id="qualityRow" class="line" hidden><label for="quality">Quality</label>
+<select id="quality"><option>Interactive</option><option>High</option><option>Photo</option><option>Ultra</option></select>
 </div></div>
 <section id="geometry">
 <details id="gallery" open>
@@ -32,15 +36,22 @@
 <h2>Color palette <output id="theme"></output></h2>
 <div id="colors" role="group" aria-label="Color palettes"></div>
 <h2>Material <output id="finishName"></output></h2>
+<details class="adjust" id="properties"><summary>Surface properties</summary>
+<div id="propertyRanges"></div><button class="action" id="resetFinish">Restore finish</button></details>
 <div id="materials" role="group" aria-label="Material finishes"></div>
-<p class="note">Choose Neutral to see the material’s natural color, or tint it with any palette.</p>
+<p class="note">Choose Neutral for the material’s natural color. Switch to Studio for texture and surface controls.</p>
 </section>
 <section id="lighting" hidden>
 <div id="normalLight"><button class="action" id="openStudio">Switch to Studio</button></div>
 <div id="studioLights" hidden>
 <label class="line variation">Preset<select id="preset"></select></label>
+<label class="line variation">Environment<select id="environment"></select></label>
+<details class="adjust"><summary>Set &amp; pedestal</summary><div id="setRanges"></div>
+<label class="line variation">Floor<select id="floorMaterial"><option>Seamless</option><option>White stone</option><option>Concrete</option><option>Black lacquer</option><option>Mirror</option></select></label>
+<label class="line variation">Pedestal<select id="pedestal"><option>None</option><option>White stone</option><option>Black lacquer</option><option>Concrete</option><option>Brass</option></select></label>
+<div id="plinthRanges" hidden></div></details>
 <div id="lights"></div>
-<details class="adjust"><summary>Light positions</summary>
+<details class="adjust"><summary>Light positions &amp; size</summary>
 <div id="sourceSelect" role="group" aria-label="Position light"></div>
 <div id="positions"></div></details>
 <details class="adjust" open><summary>Shadows &amp; floor</summary><div id="ground"></div></details>
@@ -51,7 +62,25 @@
 <button class="action" id="resetLights">Reset Studio lighting</button>
 </div>
 </section>
+<section id="cameraPanel" hidden>
+<button id="cameraStudio" class="action">Switch to Studio</button>
+<div id="cameraControls" hidden>
+<div id="sampling"></div>
+<p class="note" id="qualityHelp"></p>
+<h2>Lens</h2>
+<label class="line variation">Projection<select id="projection"><option>Perspective</option><option>Orthographic</option></select></label>
+<div id="lens"></div>
+<label class="line variation">Depth of field<input type="checkbox" id="dof"></label>
+<div id="depthControls" hidden><div id="focusRanges"></div>
+<button id="pickFocus" class="action" aria-pressed="false">Pick focus on sculpture</button>
+<p class="note" id="focusHelp">Focus distance is relative to the orbit center.</p></div>
+<h2>Image</h2>
+<label class="line">ACES filmic curve<input type="checkbox" id="filmic" checked></label>
+<div id="effects"></div><button class="action" id="resetCamera">Reset camera settings</button>
+</div></section>
 </aside>
+<div id="renderStatus" hidden><div class="line"><span id="progressText"></span><button id="stopRender">Cancel</button></div><progress id="renderProgress" max="1"></progress></div>
+<div id="focusNotice" class="line" hidden><span id="focusPrompt">Tap a surface to focus</span><button id="cancelFocus">Cancel</button></div>
 <button data-icon="tune" title="Show controls" hidden></button>
 <div id="zoom"><button data-icon="minus" title="Zoom out"></button><output id="factor"></output><button data-icon="plus" title="Zoom in"></button><button id="auto" data-icon="play" aria-pressed="false" title="Start auto-zoom (Z)">Auto-zoom</button>
 <select id="speed" aria-label="Auto-zoom speed" title="Time to double magnification">
@@ -67,6 +96,15 @@
 <p>Double-click a surface to center it and zoom in. Use + and − to zoom, R to reset the camera, and H to toggle controls.</p>
 <p>Press Z or click Auto-zoom to travel toward the center. Choose how many seconds each doubling takes. Scroll, pinch or press Z again to stop. Auto-rotate can run at the same time.</p>
 <p>Choose a variation to change the fractal formula. Twist turns the geometry around its vertical axis in degrees per world unit. Double-click the twist slider to straighten it.</p>
-<p>Click the renderer indicator to switch between automatic and CPU mode. Deep zoom uses double precision on the CPU. Give the image a moment to sharpen before saving.</p></dialog>
-<script src="render.js"></script><script src="gpu.js"></script><script src="motion.js"></script><script src="app.js"></script>
+<p>Click the renderer indicator to switch between automatic and CPU mode. Deep zoom uses double precision on the CPU. Studio uses workers for final images. High, Photo and Ultra accumulate samples when still. Set the sample count and depth of field under Camera. Save image opens PNG export options.</p></dialog>
+<dialog id="exportPanel"><form method="dialog"><button data-icon="close" title="Close export"></button></form>
+<h1>Export PNG</h1>
+<label class="line variation">Resolution<select id="resolution"><option value="0">Current view</option><option value="3840">4K UHD</option><option value="7680">8K UHD</option></select></label>
+<label class="line variation" hidden>Orientation<select id="orientation"><option>Landscape</option><option>Portrait</option></select></label>
+<label class="line variation">Transparent background<input id="transparent" type="checkbox"></label>
+<div id="exportRanges"></div>
+<p id="exportInfo" class="note"></p><button class="action" id="exportStart">Save PNG</button>
+<div id="exportStatus" hidden><p id="exportText"></p><progress id="exportProgress" max="1"></progress><button class="action" id="exportCancel">Cancel render</button></div>
+</dialog>
+<script src="studio.js"></script><script src="controls.js"></script><script src="output.js"></script><script src="render.js"></script><script src="gpu.js"></script><script src="motion.js"></script><script src="app.js"></script>
 </html>

@@ -169,7 +169,7 @@ additions.forEach(([name],i)=>{
   })
 })
 
-const finishes=['classic','porcelain','chrome','gold','obsidian','glass','jade','pearl','black','satin','neon','copper']
+const finishes=Object.keys(renderer.materials)
 const neutral=Array(3).fill([255,255,255])
 function renderSample(scene){
   const s={...scene,w:43,h:43,refH:43}
@@ -232,4 +232,106 @@ test('Studio backdrop, shadow and tone controls adjust shading without changing 
     assert.deepEqual(changed.depth,depth)
     assert.ok(pixels.some((v,i)=>Math.abs(v-changed.pixels[i])>5),key)
   }
+})
+
+function studioSample(extra={}){
+  return {...camera(6,true),w:35,h:31,refH:31,material:'marble',palette:neutral,...extra}
+}
+
+test('All 27 finishes have editable optical properties and finite HDR output',()=>{
+  assert.equal(finishes.length,27)
+  for(const material of finishes){
+    const props=renderer.surfaceDefaults[material]
+    assert.equal(props.length,9)
+    assert.ok(props.every(Number.isFinite))
+    const s=studioSample({material,samples:4,pass:2,level:2})
+    const hdr=renderer(s).linearTile(0,s.h)
+    assert.ok(hdr.every(v=>Number.isFinite(v)&&v>=0),material)
+  }
+})
+
+test('Each surface slider affects the image without moving the surface',()=>{
+  const properties=[.38,.3,.5,.21,1.5,.4,.2,.1,.24]
+  const s=studioSample({properties})
+  const base=renderSample(s)
+  for(const [i,value] of [.84,.99,.01,.92,2.5,1,1,2,.93].entries()){
+    const changed=properties.slice()
+    changed[i]=value
+    const other=renderSample({...s,properties:changed})
+    assert.deepEqual(base.depth,other.depth)
+    assert.ok(base.pixels.some((v,j)=>Math.abs(v-other.pixels[j])>=2),'property '+i)
+  }
+})
+
+test('Nine environment maps, rotation, softbox width, floor finish and pedestal affect Studio',()=>{
+  const s=studioSample({material:'platinum'})
+  const base=renderSample(s)
+  const images=Object.keys(renderer.studios).map(environment=>renderSample({...s,environment}).pixels)
+  assert.equal(images.length,9)
+  assert.equal(new Set(images.map(p=>Buffer.from(p).toString('base64'))).size,9)
+  for(const setting of [{rotation:62},{envPower:0},{sizes:[0,0,0]},{floorMaterial:'Concrete'},{pedestal:'Brass',pedestalHeight:.6}]){
+    const other=renderSample({...s,...setting})
+    assert.ok(base.pixels.some((v,i)=>Math.abs(other.pixels[i]-v)>3))
+    if(setting.pedestal)assert.ok(base.depth.some((d,i)=>d<0&&other.depth[i]!==d))
+  }
+})
+
+test('Progressive samples are deterministic across tiles and differ between passes and bounce limits',()=>{
+  const s=studioSample({material:'jade',level:2,pass:1,samples:8})
+  const raw=renderer(s).linearTile(0,s.h)
+  const combined=new Float32Array(raw.length)
+  for(const [from,to] of [[17,s.h],[0,17]])combined.set(renderer(s).linearTile(from,to),from*s.w*4)
+  assert.deepEqual(combined,raw)
+  for(const changes of [{pass:2},{level:1},{level:3},{dof:true,aperture:1.4,focus:.5,focal:72}]){
+    const other=renderer({...s,...changes}).linearTile(0,s.h)
+    assert.ok(raw.some((v,i)=>Math.abs(v-other[i])>.01))
+  }
+})
+
+test('Transparent multi-sample output retains coverage and excludes the pedestal and floor',()=>{
+  const s=studioSample({transparent:true,pedestal:'Concrete',reflection:1,samples:4})
+  const sum=new Float32Array(4*s.w*s.h)
+  for(let pass=0;pass<s.samples;pass++){
+    const tile=renderer({...s,pass}).linearTile(0,s.h)
+    for(let i=0;i<sum.length;i++)sum[i]+=tile[i]
+  }
+  const rgba=renderer.develop(s,sum,s.samples)
+  const alpha=rgba.filter((_,i)=>i%4===3)
+  assert.equal(alpha[0],0)
+  assert.ok(alpha.includes(255))
+  assert.ok(alpha.some(a=>a>0&&a<255))
+  assert.equal(alpha.at(-1),0)
+  assert.equal(renderer({...s,studio:false}).tile(0,s.h)[3],0)
+})
+
+test('Orthographic rays stay parallel and surface picking matches the camera',()=>{
+  const s=studioSample({sample:true,ortho:true})
+  const p=renderer(s).pick(.17,0)
+  assert.ok(p)
+  const displacement=p.reduce((sum,v,i)=>sum+v*s.right[i],0)
+  assert.ok(Math.abs(displacement-.17*s.distance)<1e-6)
+  assert.equal(renderer(s).pick(.28,0),undefined)
+  assert.ok(renderer({...s,ortho:false}).pick(.25,0))
+  assert.notDeepEqual(renderSample(s).depth,renderSample({...s,ortho:false}).depth)
+})
+
+test('Bloom, filmic tone, white balance and vignette act after linear accumulation',()=>{
+  const s=studioSample({material:'neon',palette:camera(6,true).palette})
+  const raw=renderer(s).linearTile(0,s.h)
+  const base=renderer.develop(s,raw)
+  const doubled=raw.map(v=>2*v)
+  assert.deepEqual(renderer.develop(s,doubled,2),base)
+  for(const change of [{bloom:.6},{filmic:false},{temperature:2900},{vignette:.8}]){
+    const other=renderer.develop({...s,...change},raw)
+    assert.ok(base.some((v,i)=>Math.abs(other[i]-v)>4))
+  }
+})
+
+test('A padded bloom band produces the same pixels as a full render',()=>{
+  const s=studioSample({w:42,h:90,refH:90,bloom:.5,vignette:.4})
+  const full=renderer(s).linearTile(0,s.h)
+  const expected=renderer.develop(s,full)
+  const offset=4*s.w
+  const actual=renderer.develop({...s,bandStart:28},full.slice(28*offset,68*offset))
+  assert.deepEqual(actual.slice(4*offset,36*offset),expected.slice(32*offset,64*offset))
 })

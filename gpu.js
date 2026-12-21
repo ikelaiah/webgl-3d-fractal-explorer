@@ -309,45 +309,127 @@ function createGPU(canvas) {
     }
     return smoothstep(0.,1.,vis);
   }
-  void illuminate(vec3 p,vec3 n,vec3 rd,float e,bool ground,out vec3 diffuse,out vec3 glossy){
-    diffuse=vec3(0.);glossy=vec3(0.);
-    for(int i=0;i<3;i++){
-      vec4 source=sources[i];
-      if(source.w==0.)continue;
-      vec3 delta=source.xyz-p;
-      float r2=max(.04,dot(delta,delta)),r=sqrt(r2);
-      vec3 L=delta/r;
-      float cosine=dot(n,L);
-      bool wrapped=material==MAT_JADE||material==MAT_GLASS;
-      float lambert=wrapped&&!ground?(cosine+.35)/1.35:cosine;
-      if(lambert<=0.)continue;
-      vec3 flux=lightColors[i]*source.w*visibility(p+2.*e*n,L,r,e)/r2;
-      diffuse+=flux*lambert;
-      if(!ground&&cosine>0.){
-        float hdot=max(0.,dot(n,L-rd)/max(1e-8,length(L-rd)));
-        float spec=shine*pow(hdot,gloss);
-        if(material==MAT_PORCELAIN||material==MAT_BLACK)spec+=.24*pow(hdot,22.);
-        glossy+=flux*spec;
-      }
-    }
+  // Real-time approximation of the worker's linear-light Studio pass.
+  uniform vec3 ambientRGB,lightSize,balance;
+  uniform vec4 panels[7];
+  uniform vec3 energy[7];
+  uniform int panelCount;
+  uniform bool ortho,filmic;
+  uniform float rotation,envPower,vignette;
+  uniform vec4 surfaceA,surfaceB;
+  uniform float scattering;
+  vec3 decode(vec3 c){
+    vec3 y=pow(c,vec3(2.2)),a=2.51-2.43*y,b=.03-.59*y;
+    return filmic?(sqrt(b*b+.56*a*y)-b)/(2.*a):y;
   }
-  vec3 displayRGB(vec3 channel){
-    return studio==0?channel:max(vec3(0.),(channel*sqrt(exposure)-.5)*contrast+.5);
+  vec3 sky(vec3 d){
+    return mix(decode(skyTop),decode(skyBottom),clamp(.38-1.45*d.y,0.,1.));
+  }
+  vec3 room(vec3 d,float r){
+    float a=atan(d.x,d.z)+rotation,blur=.018+r*r*.92;
+    vec3 result=ambientRGB*(.23+.52*max(0.,d.y))+decode(skyBottom)*.34*max(0.,-d.y);
+    for(int i=0;i<7;i++){
+      if(i>=panelCount)break;
+      vec4 p=panels[i];
+      float u=mod(abs(a-p.x),6.2831853);
+      vec2 edge=clamp(.5+(p.zw-vec2(min(u,6.2831853-u),abs(d.y-p.y)))/blur,0.,1.);
+      result+=energy[i]*smoothstep(0.,1.,edge.x*edge.y)/(1.+blur*2.);
+    }
+    return envPower*(result*(1.-.72*r)+ambientRGB*r*1.35);
+  }
+  vec3 develop(vec3 value,vec2 uv){
+    vec3 x=max(vec3(0.),value*exposure*balance*(1.-vignette*min(1.,2.2*dot(uv,uv))));
+    vec3 y=filmic?x*(2.51*x+.03)/(x*(2.43*x+.59)+.14):x;
+    return (pow(y,vec3(1./2.2))-.5)*contrast+.5;
   }
   vec3 backdrop(vec3 p,vec3 rd,out float reflectivity){
     float radius=length(p.xz);
-    float sky=clamp(.38-1.45*rd.y,0.,1.);
-    vec3 value=mix(skyTop,skyBottom,sky);
+    vec3 value=sky(rd);
     float ground=1.-smoothstep(3.,8.,radius);
     if(ground>0.){
-      vec3 diffuse,glossy;
-      illuminate(p,vec3(0,1,0),rd,.001,true,diffuse,glossy);
-      vec3 energy=.22-.08/(1.+radius*radius)+.84*diffuse;
-      vec3 tone=1.15*sqrt(energy/(1.+.4*energy))*(1.-.14/(1.+radius*radius));
-      value=mix(value,skyBottom*tone,ground);
+      vec3 diffuse=vec3(0.);
+      for(int i=0;i<3;i++){
+        vec3 delta=sources[i].xyz-p;
+        float r2=max(.04,dot(delta,delta)),r=sqrt(r2);
+        vec3 L=delta/r;
+        diffuse+=lightColors[i]*sources[i].w*max(0.,L.y)*visibility(p+vec3(0,.0012,0),L,r,.0006)/r2;
+      }
+      float shadow=1.-.38*exp(-radius*radius*.94/max(.1,-floorY-1.22));
+      value=mix(value,decode(skyBottom)*(.17+.56*ambientRGB*envPower+.395*diffuse)*shadow,ground);
     }
     reflectivity=ground*reflection;
-    return displayRGB(value);
+    return value;
+  }
+  float hash(float b){return fract(sin(b)*43758.5453);}
+  float row(float b,float t){return mix(hash(b),hash(b+137.),t);}
+  float noise3(vec3 p){
+    vec3 f=smoothstep(vec3(0.),vec3(1.),fract(p));
+    float b=dot(floor(p),vec3(137.,7919.,13751.));
+    return mix(mix(row(b,f.x),row(b+7919.,f.x),f.y),mix(row(b+13751.,f.x),row(b+21670.,f.x),f.y),f.z);
+  }
+  float grainAt(vec3 p,float e){
+    float grain=hash(dot(p,vec3(387.7,233.1,435.8)))-.5;
+    if(material==MAT_MARBLE||material==MAT_JADE||material==MAT_AMBER){
+      float warp=1.5*noise3(p*2.)+.43*noise3(p*6.)+.14*noise3(p*22.)+.042*noise3(p*78.);
+      float band=abs(sin(dot(p,vec3(4,2.8,1.6))+warp*6.));
+      return material==MAT_MARBLE?-.57*exp(-band*18.)-.25*exp(-band*4.)+.08*grain:.52*(warp-1.)-.18*exp(-band*3.);
+    }
+    if(material==MAT_STONE)return .49*(noise3(p*vec3(4,38,5)+vec3(0,sin(p.z*5.),0))-.54)+.17*grain;
+    if(material==MAT_CARBON){
+      vec2 v=25.*(p.x+p.z*.61+vec2(p.y,-p.y));
+      bool weft=mod(floor(v.x)+floor(v.y),2.)>0.;
+      return ((weft?.48:-.43)+.24*sin((weft?v.x:v.y)*19.))/(1.+e*40.);
+    }
+    if(material==MAT_GOLD||material==MAT_ALUMINIUM||material==MAT_TITANIUM)return (.24*sin(897.*p.y+7.*sin(5.*p.x+p.z))+.19*grain)/(1.+110.*e);
+    return .35*grain;
+  }
+  vec3 pbr(vec3 p,vec3 n,vec3 d,float e,float nv,float ao,vec3 base){
+    float grain=surfaceB.y*grainAt(p,e);
+    float r=clamp(surfaceA.x+grain*.23,.035,1.);
+    float m=surfaceA.y,s=surfaceA.z,t=surfaceA.w,ior=surfaceB.x,coat=surfaceB.z;
+    vec3 albedo=tint*base*base;
+    if(material==MAT_PEARL||material==MAT_HOLO){
+      float a=material==MAT_PEARL?.28:.85;
+      albedo*=1.-a*.67+a*cos((material==MAT_HOLO?21.:10.)*nv+vec3(0.,2.0944,4.1888)+1.7*n.y+grain);
+    }
+    albedo=clamp(albedo*(1.+grain),0.,1.);
+    float ratio=(ior-1.)/(ior+1.);
+    vec3 f0=mix(vec3(2.*s*ratio*ratio),s*albedo,m);
+    float edge=pow(1.-nv,5.),weight=(1.-m)*(1.-t);
+    vec3 fresnel=f0+(max(vec3(1.-r),f0)-f0)*edge;
+    vec3 reflected=d+2.*nv*n;
+    vec3 spec=room(reflected,r);
+    vec3 result=vec3(0.);
+    float thickness=0.;
+    if(scattering>0.)thickness=clamp(-field(p-.08*n),0.,.08)*3.;
+    for(int i=0;i<3;i++){
+      vec3 delta=sources[i].xyz-p;
+      float dist=max(.04,dot(delta,delta)),range=sqrt(dist);
+      vec3 L=delta/range;
+      float nl=dot(n,L);
+      float diffuse=max(0.,(nl+.42*scattering)/(1.+.42*scattering));
+      float vis=diffuse>0.?visibility(p+2.*e*n,L,range,e):0.;
+      float wrap=scattering*exp(-thickness*4.)*(.16+.84*max(0.,-nl))*.48;
+      vec3 term=weight*(diffuse*vis+wrap)/3.14159*albedo*(1.-f0);
+      if(nl>0.&&vis>0.){
+        vec3 H=normalize(L-d);
+        float nh=clamp(dot(n,H),0.,1.),vh=clamp(dot(L,H),0.,1.);
+        float f=pow(1.-vh,5.),a2=max(.00004,r*r*r*r+.05*lightSize[i]*lightSize[i]/dist);
+        float den=nh*nh*(a2-1.)+1.,k=(r+1.)*(r+1.)/8.;
+        float smith=nl/((max(.001,nv)*(1.-k)+k)*(nl*(1.-k)+k));
+        float coating=1.-.991*nh*nh;
+        term+=vis*smith/12.56637*((f0+(1.-f0)*f)*a2/(den*den)+coat*(.04+.96*f)*.009/(coating*coating));
+      }
+      result+=lightColors[i]*sources[i].w*term/dist;
+    }
+    result=result*(.6+.4*ao)+weight*albedo*(1.-fresnel)*ambientRGB*envPower*(.72+.33*n.y)*ao+surfaceB.w*albedo;
+    result+=spec*(fresnel*(1.-.48*r)+coat*(.04+.96*edge))*(.2+.8*ao);
+    if(material==MAT_VELVET)result+=(.1+sqrt(albedo))*pow(1.-nv,3.)*.83;
+    if(t>0.){
+      vec3 rd=refract(d,n,1./ior);
+      result+=(.68*sky(rd)+.53*room(rd,r))*(1.-fresnel)*t*sqrt(albedo)*(.34+.66*ao);
+    }
+    return result;
   }
   float environment(vec3 r){
     float horizon=.04+.65*max(0.,r.y)+.3*max(0.,-r.y);
@@ -370,9 +452,8 @@ function createGPU(canvas) {
     float f=clamp(q*2.45+.24*sin(dot(p,vec3(5,8,3)))+.15,0.,2.);
     vec3 base=mix(mix(p0,p1,min(f,1.)),p2,max(0.,f-1.))/255.;
     vec3 diffuse,glossy;
-    if(studio==1){
-      illuminate(p,n,rd,e,false,diffuse,glossy);
-    }else{
+    if(studio==1)return pbr(p,n,rd,e,facing,max(.08,1.-ao*.19*occlusion),base);
+    {
       vec3 L=vec3(0.,.72,0.)-.44*rd-.55*right;
       float diff=max(0.,dot(n,L));
       L=normalize(L);
@@ -388,10 +469,11 @@ function createGPU(canvas) {
     float grain=material==MAT_GOLD?1.+(.11*sin(950.*p.y+12.*sin(17.*p.x))+.05*sin(737.*p.y+11.*p.z))/(1.+150.*e):1.;
     float edge=pow(1.-facing,4.);
     vec3 pigment=tint*base*base;
-    if(material==MAT_PEARL)pigment*=.77+.32*cos(10.*facing+vec3(0.,2.094395,4.18879)+1.7*reflected.y);
+    if(material==MAT_PEARL||material==MAT_HOLO)pigment*=.77+.32*cos(10.*facing+vec3(0.,2.094395,4.18879)+1.7*reflected.y);
     vec3 irradiance=(.24+.12*n.y)*ambient+diffuse*(.45+.55*ambient);
     vec3 spec=glossy+mirror*environment(reflected)+edgeStrength*edge;
     if(metal)spec*=tint*(.16+.84*base)*grain;
+    if(material==MAT_HOLO)spec*=.55+.45*cos(21.*facing+vec3(0.,2.094395,4.18879)+4.*reflected.y);
     if(material==MAT_OBSIDIAN||material==MAT_BLACK)spec*=.55+.45*base;
     vec3 linear=pigment*diffuseWeight*irradiance+spec*ambient;
     if(material==MAT_JADE){
@@ -404,14 +486,16 @@ function createGPU(canvas) {
       linear+=(.15+through*through)*(.2+.8*pigment)*(.5+.5*ambient)*(1.-edge);
     }
     if(material==MAT_NEON)linear+=pigment*(1.35+3.8*(1.-facing))*(.65+.35*ambient);
-    return displayRGB(sqrt(linear/(1.+(material==MAT_PORCELAIN?.92:.66)*linear)));
+    return sqrt(linear/(1.+(material==MAT_PORCELAIN?.92:.66)*linear));
   }
   void main(){
     vec2 uv=(gl_FragCoord.xy-.5*vec2(w,h))/h;
     uv.y-=lift;
-    vec3 rd=normalize(forward+scale*(uv.x*right+uv.y*up));
-    float floorT=studio==1&&rd.y<0.?(floorY-eye.y)/rd.y:1e10;
-    vec3 origin=eye,result=vec3(0.);
+    vec3 plane=scale*(uv.x*right+uv.y*up);
+    vec3 rd=ortho?forward:normalize(forward+plane);
+    vec3 camera=ortho?eye+camDistance*plane:eye;
+    float floorT=studio==1&&rd.y<0.?(floorY-camera.y)/rd.y:1e10;
+    vec3 origin=camera,result=vec3(0.);
     float reflectivity=1.,clearance=1.,glow=0.;
     // A second pass starts at the floor and follows the reflected ray.
     for(int pass=0;pass<2;pass++){
@@ -425,7 +509,7 @@ function createGPU(canvas) {
         if(dist<e){
           hit=true;
           vec3 surface=shade(p,rd,e,i,trap);
-          result=mix(clamp(result,0.,1.),surface,reflectivity);
+          result=mix(result,surface,reflectivity);
           break;
         }
         if(material==MAT_NEON)clearance=min(clearance,dist);
@@ -437,14 +521,14 @@ function createGPU(canvas) {
         result=(vec3(4,7,12)+vec3(9,17,21)/(1.+9.*dot(uv,uv)))/255.;
         break;
       }
-      origin=eye+floorT*rd;
+      origin=camera+floorT*rd;
       origin.y=floorY;
       result=backdrop(origin,rd,reflectivity);
       if(reflectivity<=0.)break;
       floorT=1e10;
       rd.y=-rd.y;
     }
-    color=vec4(result+glow*p1/255.,1.);
+    color=vec4(studio==1?develop(result,gl_FragCoord.xy/vec2(w,h)-.5):result+glow*p1/255.,1.);
   }
   `)
   gl.linkProgram(program)
@@ -477,7 +561,24 @@ function createGPU(canvas) {
     for(const k of ['occlusion','reflection','exposure','contrast','sharpness'])gl.uniform1f(loc(k),look[k])
     gl.uniform3fv(loc('skyTop'),look.top)
     gl.uniform3fv(loc('skyBottom'),look.bottom)
+    gl.uniform1i(loc('ortho'),s.ortho?1:0)
     if(s.studio){
+      const props=s.properties??surfaceDefaults[id]
+      const room=studios[s.environment]||studios['Infinity studio']
+      const white=((s.temperature??6500)-6500)/4000
+      gl.uniform3fv(loc('balance'),[2**(.57*white),2**(-.1*Math.abs(white)),2**(-.64*white)])
+      gl.uniform1i(loc('filmic'),s.filmic===false?0:1)
+      gl.uniform1f(loc('vignette'),s.vignette??0)
+      gl.uniform4fv(loc('surfaceA'),props.slice(0,4))
+      gl.uniform4fv(loc('surfaceB'),props.slice(4,8))
+      gl.uniform1f(loc('scattering'),props[8])
+      gl.uniform3fv(loc('lightSize'),s.sizes??[1.3,1.7,.85])
+      gl.uniform3fv(loc('ambientRGB'),room.ambient)
+      gl.uniform1f(loc('rotation'),(s.rotation??0)*Math.PI/180)
+      gl.uniform1f(loc('envPower'),s.envPower??1)
+      gl.uniform1i(loc('panelCount'),room.panels.length)
+      gl.uniform4fv(loc('panels[0]'),room.panels.flatMap(p=>p.slice(0,4)))
+      gl.uniform3fv(loc('energy[0]'),room.panels.flatMap(p=>p.slice(4)))
       gl.uniform4fv(loc('sources[0]'),sources.flat())
       gl.uniform3fv(loc('lightColors[0]'),colors.flat())
     }

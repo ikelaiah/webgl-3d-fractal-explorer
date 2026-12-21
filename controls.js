@@ -1,0 +1,140 @@
+// The editor owns per-material changes. Each render receives a fresh, serializable snapshot.
+function createStudioControls(){
+  const edits=new Map(),properties=[]
+  const quality=$('#quality'),env=$('#environment'),pedestal=$('#pedestal'),floor=$('#floorMaterial')
+  const projection=$('#projection'),dof=$('#dof'),film=$('#filmic')
+  const level=()=>quality.selectedIndex
+  const range=(parent,name,min,max,value,unit='%',step=1)=>{
+    const el=slider(name,min,max,value,unit,typeof parent==='string'?$(parent):parent,step)
+    el.ondblclick=()=>{el.value=value;el.oninput()}
+    return el
+  }
+  const read=(el,value)=>{el.value=value;el.sync()}
+  const attr=['Roughness','Metalness','Reflectivity','Transparency','Refraction index','Texture strength','Clear coat','Emission','Subsurface scattering']
+  for(const [i,name] of attr.entries()){
+    const index=i===4
+    const el=range('#propertyRanges',name,index?1:0,index?2.5:i===7?500:100,index?1.5:0,index?'':'%',index?.01:1)
+    el.oninput=()=>{
+      const changes=edits.get(material)||surfaceDefaults[material].slice()
+      changes[i]=+el.value/(index?1:100)
+      edits.set(material,changes)
+      el.sync();request()
+    }
+    el.ondblclick=()=>{el.value=surfaceDefaults[material][i]*(index?1:100);el.oninput()}
+    properties.push(el)
+  }
+  function finish(id){
+    const props=edits.get(id)||surfaceDefaults[id]
+    properties.forEach((el,i)=>read(el,props[i]*(i===4?1:100)))
+  }
+  $('#resetFinish').onclick=()=>{edits.delete(material);finish(material);request()}
+  for(const name of Object.keys(studios))env.add(new Option(name,name))
+  const rotation=range('#setRanges','Environment rotation',-180,180,0,'°')
+  const power=range('#setRanges','Environment intensity',0,250,100)
+  const radius=range('#plinthRanges','Pedestal radius',.5,2.6,1.46,'',.01)
+  const height=range('#plinthRanges','Pedestal height',.05,1.2,.22,'',.01)
+  const sizes=lights.map(({key,panel},i)=>{
+    const el=range(panel,key[0].toUpperCase()+key.slice(1)+' softbox width',0,4,[1.3,1.7,.85][i],'',.05)
+    return el
+  })
+  for(const el of [rotation,power,height,radius,...sizes])el.oninput=()=>{el.sync();editLighting()}
+  function updateSet(){
+    $('#plinthRanges').hidden=pedestal.value==='None'
+  }
+  env.onchange=()=>{
+    const map=studios[env.value]
+    background.value='Gradient'
+    sky.forEach((el,i)=>el.value=map.sky[i])
+    showBackground()
+    editLighting()
+  }
+  floor.onchange=editLighting
+  pedestal.onchange=()=>{updateSet();editLighting()}
+  function resetSet(){
+    env.selectedIndex=pedestal.selectedIndex=floor.selectedIndex=0
+    read(rotation,0);read(power,100);read(radius,1.46);read(height,.22)
+    sizes.forEach((el,i)=>read(el,[1.3,1.7,.85][i]))
+    updateSet()
+  }
+  const samples=range('#sampling','Samples',2,128,12,'')
+  const focal=range('#lens','Focal length',24,200,32,' mm')
+  const aperture=range('#focusRanges','Aperture',1.4,22,2.8,'',.1)
+  const focus=range('#focusRanges','Focus distance',1,300,83,'',.1)
+  const temperature=range('#effects','White balance',2500,10500,6500,' K',50)
+  const bloom=range('#effects','Bloom',0,100,8)
+  const vignette=range('#effects','Vignette',0,100,0)
+  function lensLabels(){
+    aperture.previousElementSibling.value='ƒ/'+aperture.value
+    focus.previousElementSibling.value=focus.value+'%'
+  }
+  for(const el of [aperture,focus])el.oninput=()=>{el.sync();lensLabels();request()}
+  let focusing=false,restore=false
+  function arm(value){
+    focusing=value
+    $('#pickFocus').setAttribute('aria-pressed',value)
+    $('#focusNotice').hidden=!value
+    document.body.classList.toggle('focusing',value)
+    if(value&&innerWidth<=760&&!$('aside').hidden){restore=true;toggle(true)}
+    else if(!value&&restore){restore=false;toggle(false)}
+  }
+  function focusAt(e){
+    if(!focusing)return false
+    const s=scene()
+    const u=(e.offsetX-view.clientWidth/2)*s.scale/view.clientHeight
+    const v=(.5-e.offsetY/view.clientHeight-s.lift)*s.scale
+    const p=renderer(s).pick(u,v)
+    if(!p){$('#focusPrompt').textContent='Try a point on the sculpture.';return true}
+    const depth=p.reduce((sum,x,i)=>sum+(x-s.eye[i])*s.forward[i],0)
+    read(focus,100*depth/s.distance);lensLabels()
+    arm(false);request()
+    return true
+  }
+  function showSettings(){
+    $('#depthControls').hidden=!dof.checked
+    $('#sampling').hidden=level()<2
+    $('#qualityHelp').textContent=[
+      'Fast preview and a single full-resolution pass.',
+      'Four samples per pixel smooth edges and softbox shadows.',
+      'Progressive antialiasing, lens blur and a secondary light bounce.',
+      'Up to three secondary bounces. Complex scenes may take several minutes.'
+    ][level()]
+    lensLabels()
+  }
+  quality.onchange=()=>{
+    if(level()===0)dof.checked=false
+    showSettings();request()
+  }
+  samples.oninput=()=>{samples.sync();request()}
+  dof.onchange=()=>{
+    if(dof.checked&&level()===0)quality.selectedIndex=2
+    if(!dof.checked)arm(false)
+    showSettings();request()
+  }
+  projection.onchange=film.onchange=request
+  $('#cancelFocus').onclick=()=>arm(false)
+  $('#pickFocus').onclick=()=>{
+    $('#focusPrompt').textContent='Tap a surface to focus'
+    arm(!focusing)
+  }
+  $('#resetCamera').onclick=()=>{
+    for(const [el,v] of [[focal,32],[aperture,2.8],[focus,83],[temperature,6500],[bloom,8],[vignette,0]])read(el,v)
+    projection.selectedIndex=0;dof.checked=false;film.checked=true
+    arm(false);showSettings();request()
+  }
+  $('#cameraStudio').onclick=()=>setStudio(true)
+  showSettings()
+  function mode(enabled){
+    $('#qualityRow').hidden=$('#properties').hidden=$('#cameraControls').hidden=!enabled
+    $('#cameraStudio').hidden=enabled
+    if(!enabled)arm(false)
+  }
+  function snapshot(){
+    return {properties:edits.get(material)||surfaceDefaults[material],environment:env.value,
+      rotation:+rotation.value,envPower:power.value/100,sizes:sizes.map(el=>+el.value),
+      floorMaterial:floor.value,pedestal:pedestal.value,pedestalRadius:+radius.value,pedestalHeight:+height.value,
+      focal:+focal.value,ortho:!!projection.selectedIndex,aperture:+aperture.value,focus:focus.value/100,
+      dof:dof.checked,temperature:+temperature.value,bloom:bloom.value/100,vignette:vignette.value/100,
+      filmic:film.checked,level:level(),samples:[1,4,+samples.value,+samples.value][level()]}
+  }
+  return {finish,mode,resetSet,snapshot,focusAt,arm}
+}
