@@ -1,14 +1,26 @@
 # Forma · 3D Fractal Explorer
 
-Open [index.html](index.html) in a current desktop or mobile browser after cloning or downloading the repository. The app runs locally without a build step, packages, or a server.
+[**Open Forma in your browser**](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) · [**Download Forma.html**](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest/download/Forma.html) · [Release notes](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest)
+
+Explore 15 fractal families with three variations each. Orbit and zoom in **Normal**, then switch to **Studio** to light the sculpture, adjust its material and render a still or turntable. Rendering runs on your device.
 
 | Normal | Studio |
 | --- | --- |
 | ![Mandelbulb with the Verdigris palette on a dark background](examples/normal.png) | ![The same Mandelbulb floating above the shadowed studio floor](examples/studio.png) |
 
+## Getting started
+
+- **Online** — Open the [live app](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) in a current desktop or mobile browser.
+- **Offline** — Download `Forma.html` from the [latest release](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest) and open it in a browser. The file includes the scripts, previews and nine HDR lighting maps.
+- **From source** — Clone the repository or extract the source ZIP, then open `index.html` from the repository root. Keep the accompanying files and folders together. No package installation, build step or server is required.
+
+For a first Studio render, choose **Shape → Apollonian gasket**. It opens in white porcelain. Drag to orbit, then try **Lighting → Preset → Dramatic**. Leave quality on **Interactive** while composing, switch to **Photo** to refine, and use **Save image** to export.
+
+On Windows, Forma automatically checks for hardware WebGL 2 and falls back to CPU. See [Windows and browser compatibility](#windows-and-browser-compatibility) for the engine controls and troubleshooting.
+
 ## Explore
 
-Under **Shape**, choose from 15 fractal families, each with three variations. Click **Fractal** to collapse or expand the gallery. Use **Twist** to turn the geometry around its vertical axis. Double-click the slider to straighten it. Open **Material** to choose a palette and finish, then **Lighting** to change the lights and surroundings.
+Under **Shape**, click **Fractal** to collapse or expand the gallery. Choose a variation below the thumbnails. Use **Twist** to turn the geometry around its vertical axis. Double-click the slider to straighten it. Open **Material** to choose a palette and finish, then **Lighting** to change the lights and surroundings.
 
 | Action | Input |
 | --- | --- |
@@ -26,7 +38,7 @@ Under **Shape**, choose from 15 fractal families, each with three variations. Cl
 
 ## Studio photography
 
-Try **Apollonian gasket** with **Neutral** and **Carrara marble**. In **Lighting**, choose **Museum**, then **Art gallery**. Open **Set & pedestal** and select **White stone** for the pedestal. Choose **Photo** for a progressively refined image. For metal, try **Kleinian groups**, **Brushed gold** and **Jewellery studio**, with the environment intensity around 40%.
+Try **Apollonian gasket** with **Neutral** and **Carrara marble**. In **Lighting**, set **Preset** to **Museum** and **Environment** to **Art gallery**. Open **Set & pedestal** and select **White stone** for the pedestal. Choose **Photo** for a progressively refined image. For metal, try **Kleinian groups**, **Brushed gold** and **Jewellery studio**, with the environment intensity around 40%.
 
 ![Nine sculptures rendered with different Studio environments and materials](examples/studio-scenes.png)
 
@@ -52,7 +64,7 @@ Under **Lighting → HDR lighting**, choose a photographic panorama or import a 
 
 ![Six materials under different photographic light maps](examples/hdr-lighting.png)
 
-The nine bundled lighting probes are 512 × 256 reductions of [Poly Haven / HDRI Haven](https://polyhaven.com/license) CC0 panoramas distributed in [drei-assets](https://github.com/pmndrs/drei-assets/tree/master/hdri). They load from the local environments folder on demand. Imports are downsampled to at most 1024 × 512 for lighting and remain on the device.
+The nine bundled lighting maps are 512 × 256 reductions of [Poly Haven / HDRI Haven](https://polyhaven.com/license) CC0 panoramas distributed in [drei-assets](https://github.com/pmndrs/drei-assets/tree/master/hdri). Forma loads them on demand from the `environments/` folder or the standalone file. Imported panoramas stay on your device. The importer accepts files up to 120 MiB and downsamples them to at most 1024 × 512 for lighting.
 
 | Menu | Source | Menu | Source |
 | --- | --- | --- | --- |
@@ -76,15 +88,17 @@ The quality selector stays at the top of the Studio controls. Movement starts a 
 | Cinematic | 1024 | 12 |
 | Custom | 1–1024 | 0–12 |
 
-In either mode, click the pulse icon beside **Controls** to open **Performance settings**. Choose **CPU workers** from 1 through the number of logical processors the browser reports. **Auto** subtracts two from that count, with a minimum of one worker. For example, an eight-thread machine uses up to six workers. The browser stores the choice locally when storage is available. Opening a scene preserves this machine setting. Studio workload and battery saver can reduce the active count.
+Click the pulse icon beside **Controls** to open **Performance settings** in Normal or **Render settings** in Studio. Choose **CPU workers** from 1 through the number of logical processors the browser reports. **Auto** subtracts two from that count, with a minimum of one worker. For example, an eight-thread machine uses up to six workers. The browser stores the choice locally when storage is available. Opening a scene preserves this machine setting. Studio workload and battery saver can reduce the active count.
 
 Enable **Live statistics** for the rendering engine, resolution, frame time, navigation FPS and graphics adapter when the browser exposes it. Navigation FPS tracks preview updates and keeps the last reading when motion stops. Windows WebGL 2 has separate motion statistics for displayed frames and fresh renders. Studio also reports samples, bounces and adaptive convergence. Direct WebGL uses the interval until the next animation frame as a timing estimate.
 
-Open **Render** next to the quality selector to choose an engine, enable live statistics, change the workload, use battery saver or limit the time spent refining the viewport. The limit excludes pauses. Use **Camera** to change samples and bounce limits. Editing either selects Custom.
+Open **Render** next to the quality selector to choose an engine, enable live statistics, change the workload, use battery saver or limit the time spent refining the viewport. The limit excludes pauses. Choose **Draft** or higher to reveal the **Samples** and **Light bounces** sliders under **Camera**. Editing either selects **Custom**.
 
-- **Adaptive sampling** estimates per-pixel variation every four passes. Smooth areas can stop early. Edges, metal and glass get a higher minimum. Lower the noise threshold for a stricter test. Live convergence reports the share of pixels that stopped early.
+- **Adaptive sampling** checks per-pixel variation every four passes when **Stop converged pixels** is enabled and the sample limit is at least eight. Smooth areas can stop early. Edges, metal and glass get a higher minimum. Lower the noise threshold for a stricter test. Live convergence reports the share of pixels that stopped early.
 - **Denoiser** uses color, surface normals and depth to smooth noise while preserving edges. Set strength to zero to disable. Compare raw and filtered results after completing a multi-sample view with the filter enabled.
 - **Select render region** lets you drag a rectangle. The surrounding view stays at preview quality while just that rectangle refines. Reopen Render to inspect it at full resolution or clear it. Exports use the full composition.
+
+Under **Camera** you can adjust the lens and image settings.
 
 - Choose **Perspective** or **Orthographic**. Focal length from 24 to 200 mm controls framing. Orthographic rays stay parallel.
 - Enable **Depth of field** and use **Pick focus on sculpture**. Tap a surface or press Esc to cancel. The focus slider measures distance from the camera as a percentage of the distance to the orbit center. Smaller f-numbers from ƒ/1.4 to ƒ/22 give more blur. Enabling lens blur in Interactive switches to Photo.
@@ -94,29 +108,37 @@ Open **Render** next to the quality selector to choose an engine, enable live st
 
 Open the library icon beside Help to save and load **Scenes**, **Materials** and **Lighting** in this browser. A scene includes geometry, camera pose, palette, material, lighting, render region and quality. Use **Save JSON** and **Open JSON** to transfer individual presets. For a custom HDR panorama, import the same file again before loading its preset. Browser storage for local files can vary. JSON is the portable option.
 
-**History** keeps the last ten completed Studio views in memory. Select **Compare** on two entries to reveal them with the divider. Open an entry to restore its settings.
+**History** keeps previews and settings for up to ten completed Studio views in memory until you reload. Select **Compare** on two entries to reveal them with the divider. Open an entry to restore its settings.
 
 ### Export stills, layers and animation
 
-**Save image** supports the current viewport, 640 × 360, HD, Full HD, 4K and 8K, with a portrait option. Changing aspect ratio preserves the viewport within the new frame. Transparent output isolates the sculpture. Use at least two samples for aperture blur. Large renders are processed in bands with overlap for bloom and filtering. Pause, resume or cancel from the export dialog.
+Open **Save image** to export the current viewport or choose 640 × 360, HD, Full HD, 4K UHD or 8K UHD. Fixed sizes offer landscape and portrait orientations. A transparent background isolates the sculpture in formats that support alpha. Select at least two samples for aperture blur.
 
-| Format | Output |
-| --- | --- |
-| PNG | Display-ready 8-bit image, optionally transparent |
-| PNG 16-bit | Studio image with 16 bits per channel after the display transform |
-| Radiance HDR | Studio RGBE radiance before the display transform, without alpha |
-| Render passes | ZIP of beauty, normalized depth, world-space normals, shadow and reflection diagnostic PNGs |
-| Material batch | ZIP of selected finishes using the current palette and composition |
-| Turntable APNG | One looping camera orbit in an animated PNG at 12, 24 or 30 fps |
+| Format | Available in | Output |
+| --- | --- | --- |
+| PNG | Both modes | Display-ready 8-bit image |
+| PNG 16-bit | Studio | 16 bits per channel after the display transform |
+| Radiance HDR | Studio | RGBE radiance before the display transform, without alpha |
+| Render passes | Studio | ZIP of beauty, depth, normal, shadow and reflection PNGs |
+| Material batch | Both modes | ZIP of selected finishes using the current palette and composition |
+| Turntable APNG | Both modes | One looping orbit with 12, 36, 72 or 120 frames at 12, 24 or 30 fps |
 
-The diagnostic layers visualize components and do not sum exactly to the beauty image. Start turntables at 640 × 360 and a low sample count. Animated PNG and batch exports hold compressed results until download. Large settings can exhaust browser memory. Advanced encoders use the browser's Compression Streams API.
+The diagnostic layers visualize individual components. Their sum can differ from the beauty image. Forma processes large renders in bands and keeps compressed animation and batch data in memory until download. Start turntables at 640 × 360 with a low sample count. You can pause, resume or cancel from the export dialog. PNG encoding for newly rendered exports requires the browser’s Compression Streams API.
 
-## Studio gallery
+## Fractal gallery
 
-The following shapes open in Studio with the current palette and finish. Press S to view them against the dark background. The original Mandelbulb, Menger sponge, Sierpinski tetrahedron, octahedron, quaternion Julia set and Apollonian fractal are still available in the first two rows.
+The first six shapes work in either mode. Selecting any of the remaining nine opens Studio. Returning to the first six restores your previous mode. Press **S** to switch modes. The [Apollonian gasket](#3d-apollonian-gasket) also starts with a neutral palette and white porcelain.
 
 | Shape | Geometry | Variations |
 | --- | --- | --- |
+| Mandelbulb | Power-based spherical iteration | Classic, Equatorial bloom, Mirror bulb |
+| Menger sponge | Recursive cube with channels | Classic, Woven lattice, Tilted vaults |
+| Sierpinski | Recursive tetrahedral folds | Tetrahedron, Pinwheel, Spiral reef |
+| Octahedron | Repeated octahedral folds | Classic, Star cluster, Crystal fern |
+| Julia | A 3D slice of a quaternion Julia set | Coral, Twin lobes, Dragon |
+| Apollonian | Repeated sphere inversions | Pearls, Honeycomb, Sea foam |
+| [Apollonian gasket](#3d-apollonian-gasket) | Recursive packing of tangent spheres | Tetrahedral, Open lattice, Inner core |
+| [Mandelbox](#mandelbox) | Box and sphere folds | Classic, Citadel, Inverted |
 | Kleinian groups | A shell or ring repeated by inversions in eight mirror spheres | Chambers, Tangent mirrors, Interlocking rings |
 | Jerusalem cube | Eight large corner cubes and twelve smaller edge cubes at each subdivision | Classic, Open frame, Narrow gates |
 | Menger snowflake | A sixfold Menger construction and a rotated cubic weave | Crystal, Branching cross, Hexagonal weave |
@@ -133,7 +155,7 @@ Select **Mandelbox** to open it in Studio lighting with the current palette and 
 
 ## Color and material presets
 
-Under **Material**, choose any of ten color palettes to tint the surface, or **Neutral** to see the material's own color. The finish and palette can be changed independently on every shape in either mode. For example, try **Neutral** with **Brushed gold**, then switch to **Copper** to compare the metals. Select **Classic** to see the original palette shading.
+Under **Material**, pair any of 27 finishes with one of ten color palettes or choose **Neutral** for the material’s own color. The finish and palette can be changed independently on every shape in either mode. For example, try **Neutral** with **Brushed gold**, then switch to **Copper** to compare the metals. Select **Classic** to see the original palette shading.
 
 The first 12 finishes are **Classic**, **White porcelain**, **Polished chrome**, **Brushed gold**, **Obsidian**, **Frosted glass**, **Jade**, **Iridescent pearl**, **Black porcelain**, **Satin ceramic**, **Neon emissive**, and **Copper**.
 
@@ -159,33 +181,31 @@ Increase **Base iterations** to add smaller spheres. The packing has a finite de
 
 ## Rendering
 
-- **Auto** tries hardware WebGL 2 first on Windows and falls back to CPU. WebGPU remains an explicit choice on Windows. On other platforms it prefers a hardware WebGPU compute pipeline when ready, then WebGL 2 with floating-point render targets, then CPU workers. GPU passes run in strips and share a shader, while CPU jobs prioritize central tiles. The WebGPU shader may take time to compile. Auto avoids detected software GPU drivers. An explicitly selected unavailable engine can fall back.
-- The GPU path handles procedural Studio lighting on seamless floors. HDR panoramas, custom floors, pedestals, micro-surface effects, transmissive glass, haze, diagnostic passes and deep zoom use CPU workers. Simplifications differ between GPU and CPU, so pixels may vary. The workload slider adjusts worker concurrency or GPU strip size and pacing. It is not a percentage of physical GPU utilization.
-- CPU acceleration includes conservative ray bounds, distance-dependent stepping, cached sphere candidates in folded space, skipped converged tiles and per-worker lighting caches. Studio uses a GGX microfacet model, Schlick Fresnel, Smith masking and linear accumulation before denoising, bloom, the fitted ACES curve and display gamma.
-- Progressive HDR lighting combines environment luminance and cosine sampling. Signed fields support exit searches, internal reflections and thickness-dependent absorption. Unsigned distance estimators use a thin-shell approximation. The caustic map projects sampled light paths onto the floor. These bounded effects can show noise, bias or light leaks in intricate geometry.
-- At 800× the app uses double-precision CPU calculations. The zoom control goes up to 100,000,000×. Visible detail varies with the formula, iteration count, and chosen surface.
-- During perspective motion, the CPU stores ray depths and projects recent surface samples into the current camera view. Fresh samples fill newly visible regions. Preview shading omits lens sampling and indirect bounces.
-- Fast motion can temporarily soften detail, especially on slower devices. Pause movement to refine the view. Exports render independently when a matching finished frame is unavailable.
+| Mode | Windows default | Other platforms |
+| --- | --- | --- |
+| Normal | Hardware WebGL 2 with CPU fallback | WebGL 2 when available and hardware accelerated, otherwise CPU |
+| Studio | **Auto** tries hardware WebGL 2, then CPU | **Auto** prefers a hardware WebGPU pipeline when ready, then WebGL 2 with floating-point render targets, then CPU |
+
+Studio previews and final renders can use different engines. Outside Windows, WebGL 2 can draw a preview while a WebGPU pipeline compiles. On Windows, WebGPU is available by explicit selection in **Studio → Render → Engine**.
+
+- **GPU support** covers procedural Studio lighting with a seamless floor. HDR panoramas, custom floors, pedestals, surface imperfections, anisotropy, thin film, transmissive glass, haze and diagnostic layers can switch rendering to CPU. GPU and CPU shading can differ.
+- **Workload** adjusts CPU concurrency or GPU strip size and pacing. Battery saver caps the workload at 45%. The slider does not measure GPU utilization.
+- **Deep zoom** uses double-precision CPU calculations at 800× and above. Studio can switch earlier when the camera is very close. The zoom control reaches 100,000,000×. Visible detail depends on the formula, iteration count and chosen surface.
+- **Motion** can temporarily soften detail. During perspective navigation the CPU projects recent surface samples from stored ray depths. New samples fill gaps. Adaptive motion previews omit lens sampling and indirect bounces. Pause to refine the view.
+- **Studio shading** uses a GGX microfacet model, Schlick Fresnel, Smith masking and linear accumulation before denoising, bloom, tone mapping and display gamma. HDR lighting combines environment and cosine sampling. Glass and caustics use approximate thickness and light transport, which can produce noise or light leaks in complex geometry.
 
 ## Windows and browser compatibility
 
-Windows opens with a cached Mandelbulb so you can drag or zoom immediately. A background worker checks hardware WebGL 2 while the starting pose stays visible. The bottom-left indicator shows **WebGL 2 · Ready** on success or **CPU · Ready** on fallback. The gallery uses pre-rendered thumbnails on all platforms.
+Windows opens with a cached Mandelbulb while a background worker tests hardware WebGL 2. You can drag or zoom immediately. The bottom-left indicator shows **WebGL 2 · Ready** on success or **CPU · Ready** on fallback.
 
-When Windows uses CPU rendering, workers start on demand as you interact with the scene. In Normal mode and Studio's Interactive setting, the preview resolution adapts to measured rendering speed. After the reduced stationary preview, automatic refinement waits 120 ms in Studio and 750 ms in Normal mode. It then renders the full viewport unless battery saver is on, the page is hidden, a dialog is open or background workers are unavailable. **Full detail** starts refinement immediately. Full-resolution Windows CPU views in Normal mode use two subpixel samples per pixel to smooth edges when workers are available. You can stop it or move the camera to interrupt it. Higher Studio quality settings, selected regions and exports keep their requested resolution. Saving an image always renders the scene if only a cached or reduced preview is available.
-
-During perspective navigation in Windows Studio, **Auto** worker count responds to sustained changes in animation frame time. It starts with part of the worker pool, adjusts within the workload limit and restores full available concurrency for the settled frame and exports. A manual worker count overrides this adjustment. Calibration runs during use and resets on reload.
-
-The CPU traces small preview tiles around the zoom target, the subject and edges with gaps in the last depth projection. It sends the first group of samples to a motion worker before the whole grid finishes. The motion worker keeps only one waiting camera pose. A separate display worker handles denoising, bloom and tone mapping for larger views. Both have local fallbacks. For several formulas the CPU can exclude an entire shadow segment when a conservative distance bound proves that even the soft shadow cannot reach it.
-
-Click the bottom-left renderer indicator in **Normal** to switch between CPU and WebGL 2. Windows requests a context without a major performance caveat and checks for software drivers such as WARP and SwiftShader before compiling the selected shape and variation. The previous image stays visible while a 32 × 24 test runs. Click **Testing GPU · Cancel** to stop. A failed test, a detected software renderer or a stalled frame returns to CPU rendering with an explanation.
-
-In **Studio → Render → Engine**, leave **Auto** selected to use WebGL 2 on Windows, or select WebGPU, WebGL 2 or CPU manually. Both engines compile the selected fractal separately. On Windows, a separate worker tests the selected engine with an 8 × 8 Studio render. It checks color and depth before processing the selected scene. Compatible scenes then use the selected GPU for navigation and final rendering. Normal and Studio engine choices are independent. Reopening a scene on Windows keeps the current engine selection. Reload to retry automatic hardware detection.
-
-Adaptive GPU previews adjust their resolution to the cost of recent frames, targeting about 24 fresh previews per second when possible. Once the camera stops, large views receive an intermediate pass when useful, then render at full viewport detail. Exports retain their requested size and sampling. The renderer adjusts the number of rows per GPU request using completed timings. Returning to a recent shape can reuse its compiled shader. On Windows up to two idle graphics workers stay available for reuse. Switching back to CPU manually clears that cache.
+- In **Normal**, click the bottom-left indicator to switch engines. **Testing GPU · Cancel** stops the check. Forma rejects detected software drivers such as WARP and SwiftShader before compiling the selected fractal and testing a 32 × 24 image.
+- In **Studio → Render → Engine**, choose **Auto**, **WebGPU**, **WebGL 2** or **CPU**. The GPU worker checks an 8 × 8 render for valid color and depth. Normal and Studio have independent engine selections. Opening a saved scene on Windows keeps your current engine choices. Reload to retry automatic detection.
+- On **CPU**, Normal and Interactive Studio can show a reduced preview and refine it after motion stops. **Full detail** starts refinement immediately. Automatic refinement runs when the page is visible, dialogs are closed, background workers are available and battery saver is off. In Normal mode on Windows, full-resolution CPU views use two subpixel samples per pixel when workers are available.
+- With **CPU workers → Auto**, Studio adjusts worker count during perspective navigation and restores the available concurrency for settled frames and exports. Manual worker counts override this adjustment. Workload limits still apply.
 
 ### Windows Studio motion
 
-The navigation controls are available under **Studio → Render** for **Auto** and **WebGL 2**. These settings persist in the browser.
+Open **Studio → Render** with **Auto** or **WebGL 2** selected. These navigation settings apply to compatible WebGL 2 scenes and persist when browser storage is available.
 
 - **Target FPS** sets a display target of 30, 45, 60 (default), 90 or 120 frames per second. Actual rates depend on the display refresh rate, GPU, browser and scene complexity.
 - **Adaptive** updates the camera independently while the worker traces the next preview in strips. It retains the last complete frame, including surface normals and depth. During motion it uses the usual adaptive resolution and simplified preview lighting. It never uses motion history for a settled render or export.
@@ -201,9 +221,9 @@ If a GPU request times out, the notice names the last stage reached. A worker ti
 
 If Chrome unexpectedly selects CPU, check **Use graphics acceleration when available** in `chrome://settings/system`, relaunch Chrome and check the WebGL status in `chrome://gpu`.
 
-If a hosted version freezes or shows controls over a blank canvas, append `?renderer=cpu` to its address and reload. If the address already contains a query, append `&renderer=cpu` instead, before any # fragment. This locks rendering to the CPU on all platforms. Remove the parameter and reload to allow acceleration again.
+If the hosted version freezes or shows controls over a blank canvas, [open Forma in CPU mode](https://ikelaiah.github.io/webgl-3d-fractal-explorer/?renderer=cpu) or append `?renderer=cpu` to its address and reload. If the address already contains a query, append `&renderer=cpu` instead, before any # fragment. This locks rendering to the CPU on all platforms. Remove the parameter and reload to allow acceleration again.
 
-If the browser loses its WebGL context, Forma falls back to the CPU. If a browser policy blocks background workers, it renders smaller tiles on the main thread. This is slower. The single-file version includes the lighting maps and can run without a network connection.
+If the browser loses its WebGL context, Forma falls back to the CPU. If a browser policy blocks background workers, it renders smaller tiles on the main thread. This is slower.
 
 ## Tests
 
@@ -219,7 +239,6 @@ With Python Playwright and Chromium installed, run `python tests/panel.py` to ch
 Run `python tests/navigation.py` with Playwright and Chromium with SwiftShader support to exercise the Windows policy, CPU navigation, isolated WebGL presentation, buffer swaps, history invalidation, geometry reuse, float fallback and the WebGL and WebGPU shaders for all 15 shapes. This test runs under software graphics. It verifies CPU fallback first, then simulates a hardware adapter name to exercise the accelerated path. Native Windows drivers require a separate check.
 
 The tests compare matched rays in moving and stationary frames for all 15 families, check variation geometry and follow representative surfaces to 32,768×. They also check palette tints on every finish, independent light colors and positions, floor reflections, floating height, shadows, backdrop colors, and tone adjustments. Studio checks include all 27 finishes, all nine environment maps, surface properties, camera projection, progressive pass determinism, secondary bounces, transparent coverage and bloom across image bands.
-
 
 The benchmark runs single-threaded. It reports warmed medians for four small scenes, then compares fixed and adaptive 16-sample rendering on the same porcelain gasket. Use the same device and load when comparing revisions. These figures do not predict interactive frame rates or full-resolution GPU times.
 
