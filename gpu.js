@@ -16,13 +16,192 @@ function createGPU(canvas) {
   uniform vec3 eye,forward,right,up,p0,p1,p2;
   uniform vec4 julia;
   uniform float lift,twist,w,h,refH,scale,camDistance,power,light;
-  uniform int studio,variant,kind,iterations;
+  uniform int studio,variant,kind,iterations,ballCount,porcelain;
+  uniform vec4 balls[128];
+  uniform vec3 boxSettings;
   out vec4 color;
   float trap;
   float raw(vec3 p){
     vec3 a=p;
     float d=1.,r=0.;
     trap=2.;
+    if(kind==8){
+      float radius2=variant==1?1.:4./3.;
+      float unit=variant==1?1.38:1.12;
+      float invariantRadius=sqrt(3.-radius2);
+      float bound=(abs(length(p)*unit-invariantRadius)-.18)/unit;
+      if(bound>.32)return bound;
+      a*=unit;d=unit;
+      for(int i=0;i<iterations;i++){
+        a=abs(a)-1.;
+        r=dot(a,a);
+        if(i<6)trap=min(trap,.2*r+.4*abs(a.x));
+        float k=max(1.,radius2/max(r,1e-12));
+        a=a*k+1.;
+        if(k==1.)break;
+        d*=k;
+        bound=max(bound,(abs(length(a)-invariantRadius)-.18)/d);
+      }
+      a=abs(a);
+      float axis=max(max(a.x,a.y),a.z);
+      float tube=sqrt(max(0.,dot(a,a)-axis*axis));
+      float shell=length(a)-invariantRadius;
+      float dist=variant==2?length(vec2(shell,tube-.31))-.12:max(abs(shell)-.18,.27-tube);
+      return max(bound,dist/d);
+    }
+    if(kind==10&&variant!=2){
+      a/=1.26;d=1./1.26;
+      for(int i=0;i<iterations;i++){
+        if(dot(a,a)>6.)break;
+        a=abs(a);
+        float fold=max(0.,.866025404*a.y-.5*a.x);
+        a.xy+=vec2(1.,-1.732050808)*fold;
+        if(i<5)trap=min(trap,abs(a.y)+.65*a.x+.45*a.z);
+        a*=3.;d*=3.;
+        if(a.x>1.){
+          a.x-=2.;
+          if(a.z>1.&&variant==0)a.z-=1.2;
+        }else a.z-=variant==0?1.2:1.1;
+        if(variant==1)a.yz=a.zy;
+      }
+      return (length(a)-1.)/d;
+    }
+    if(kind==9||kind==10||kind==13){
+      float large=variant==1?.38:variant==2?.439:sqrt(2.)-1.;
+      float gap=1.-2.*large;
+      float size=kind==13?1.36:kind==10?.76:.81;
+      a=abs(a)/size;d=1./size;
+      for(int i=0;i<iterations;i++){
+        if(dot(a,a)>12.)break;
+        if(a.x<a.y)a.xy=a.yx;
+        if(a.x<a.z)a.xz=a.zx;
+        if(a.y<a.z)a.yz=a.zy;
+        if(i<5)trap=min(trap,abs(a.y)+.32*abs(a.z));
+        if(kind==9){
+          if(a.z>gap||a.y<1.-2.*gap){
+            a=(a-1.+large)/large;d/=large;
+          }else{
+            a.xy-=1.-gap;
+            a/=gap;d/=gap;
+          }
+        }else if(kind==10){
+          a*=3.;a.x-=2.;d*=3.;
+          if(a.y>1.){
+            a.y-=2.;
+            if(a.z>1.)a.z-=2.;
+          }
+          a.xy=mat2(.5,-.8660254,.8660254,.5)*a.xy;
+        }else{
+          vec3 n=vec3(-.459700843,.62796303,.62796303);
+          float fold=max(0.,dot(n,a-vec3(.5,.5,0.)));
+          a=2.*(a-2.*fold*n)-vec3(1,0,0);
+          d*=2.;
+          if(variant==1&&i>=2+iterations/16)break;
+          if(variant==2)a.xy=mat2(.8660254,.5,-.5,.8660254)*a.xy;
+          continue;
+        }
+        a=abs(a);
+      }
+      if(kind==13)return (a.x+a.y+a.z-1.)*.577350269/d;
+      return (max(max(a.x,a.y),a.z)-1.)/d;
+    }
+    if(kind==11){
+      const float phi=1.618033989;
+      float k=variant==1?3.618033989:3.12;
+      a*=1.29;d=1.29;
+      int levels=(variant==2?2:3)+iterations/16;
+      for(int i=0;i<levels;i++){
+        if(dot(a,a)>14.)break;
+        a=abs(a);
+        vec3 dots=a/phi+a.yzx*phi;
+        float best=max(max(dots.x,dots.y),dots.z);
+        if(i<4)trap=min(trap,abs(best-a.x-a.y-a.z)+.5*a.z);
+        vec3 vertex=vec3(1.);
+        if(best>=a.x+a.y+a.z){
+          vertex=vec3(1./phi,phi,0.);
+          if(best!=dots.x)vertex=best==dots.y?vertex.zxy:vertex.yzx;
+        }
+        a=k*a-(k-1.)*vertex;
+        if(variant==2)a.xy=mat2(.8,.6,-.6,.8)*a.xy;
+        d*=k;
+      }
+      a=abs(a);
+      vec3 faces=phi*a+a.yzx;
+      return (max(max(faces.x,faces.y),faces.z)-phi-1.)*.525731112/d;
+    }
+    if(kind==12){
+      float unit=variant==1?1.1:variant==2?1.25:1.08;
+      vec4 seed=vec4(p*unit,0.);
+      if(variant==0)seed.x-=.55;
+      vec4 q=seed;
+      for(int i=0;i<iterations;i++){
+        float v=dot(q.yzw,q.yzw);
+        r=length(q);
+        if(r>6.)break;
+        trap=min(trap,.38*r+abs(q.w)+.35*abs(q.y));
+        if(variant==1){
+          q=vec4(q.x*(q.x*q.x-3.*v),(3.*q.x*q.x-v)*q.yzw);
+          d=3.*r*r*d+1.;
+        }else{
+          q=vec4(q.x*q.x-v,2.*q.x*q.yzw);
+          d=2.*r*d+1.;
+        }
+        if(variant==2)q=vec4(-q.y,q.x,q.w,-q.z);
+        q+=seed;
+      }
+      return r>1.?.5*r*log(r)/(d*unit):0.;
+    }
+    if(kind==14){
+      float factor=variant==1?-1.68:variant==2?-1.65:-1.5;
+      float unit=variant==1?2.06:2.17;
+      vec3 seed=p*unit;
+      a=seed;
+      for(int i=0;i<iterations;i++){
+        a.xy=2.*clamp(a.xy,-1.,1.)-a.xy;
+        r=dot(a,a);
+        if(i<6)trap=min(trap,.55*abs(a.y)+.2*r);
+        float k=factor/clamp(r,.25,1.);
+        a=a*k+seed;
+        d=abs(k)*d+1.;
+        if(variant==2)a.xy=mat2(.8,.6,-.6,.8)*a.xy;
+        a.yz=variant==1?mat2(.6,.8,-.8,.6)*a.yz:mat2(.8,.6,-.6,.8)*a.yz;
+        if(dot(a,a)>400.)break;
+      }
+      return length(a)/(d*unit);
+    }
+    if(kind==7){
+      vec3 seed=p*boxSettings.y;
+      a=seed;
+      for(int i=0;i<iterations;i++){
+        a=2.*clamp(a,-1.,1.)-a;
+        r=dot(a,a);
+        if(i<5)trap=min(trap,.65*abs(a.z)+.22*r);
+        float k=boxSettings.x/clamp(r,boxSettings.z,1.);
+        a=a*k+seed;
+        d=abs(k)*d+1.;
+        if(dot(a,a)>400.)break;
+      }
+      return length(a)/(d*boxSettings.y);
+    }
+    if(kind==6){
+      float bound=length(p)-1.35;
+      if(bound>.25)return bound;
+      a=abs(p)/1.35;
+      if(a.x<a.y)a.xy=a.yx;
+      if(a.x<a.z)a.xz=a.zx;
+      if(a.y<a.z)a.yz=a.zy;
+      if(p.x*p.y*p.z<0.)a.z=-a.z;
+      float nearest=1e10;
+      for(int i=0;i<ballCount;i++){
+        vec4 ball=balls[i];
+        float dist=length(a-ball.xyz)-ball.w;
+        if(dist<nearest){
+          nearest=dist;
+          trap=ball.w*1.8;
+        }
+      }
+      return nearest*1.35;
+    }
     if(kind==4){
       float u=0.;
       for(int i=0;i<iterations;i++){
@@ -110,22 +289,22 @@ function createGPU(canvas) {
     p.xz=mat2(co,si,-si,co)*p.xz;
     return raw(p)/(1.+abs(twist)*min(1.5,length(p.xz)));
   }
-  const vec4 keyLight=vec4(-2.3,3.6,2.85,35.);
-  const vec4 fillLight=vec4(3.65,3.5,-.35,25.);
+  uniform vec4 keyLight,fillLight;
   float visibility(vec3 p,vec3 L,float range,float e){
-    float b=dot(p,L),disc=b*b+2.56-dot(p,p);
+    float b=dot(p,L),disc=b*b+(kind>=7||porcelain==1?9.:2.56)-dot(p,p);
     if(disc<=0.)return 1.;
     float edge=sqrt(disc),end=min(range,edge-b);
     float t=max(e*3.,-b-edge),vis=1.;
     for(int i=0;i<48&&t<end;i++){
       float d=field(p+t*L);
-      vis=min(vis,11.*d/t);
+      vis=min(vis,(porcelain==1?5.:11.)*d/t);
       if(vis<.015)return 0.;
       t+=max(d,e*.5);
     }
     return smoothstep(0.,1.,vis);
   }
   vec2 lamp(vec3 p,vec3 n,vec3 rd,float e,vec4 source){
+    if(source.w==0.)return vec2(0.);
     vec3 delta=source.xyz-p;
     float r2=dot(delta,delta),r=sqrt(r2);
     vec3 L=delta/r;
@@ -133,7 +312,7 @@ function createGPU(canvas) {
     if(diffuse<=0.)return vec2(0.);
     float flux=source.w*visibility(p+2.*e*n,L,r,e)/r2;
     float spec=max(0.,dot(n,normalize(L-rd)));
-    return flux*vec2(diffuse,.36*pow(spec,42.));
+    return flux*vec2(diffuse,porcelain==1?1.65*pow(spec,120.)+.24*pow(spec,22.):.36*pow(spec,42.));
   }
   vec3 backdrop(vec3 rd,float floorT){
     vec3 p=eye+rd*floorT;
@@ -143,7 +322,7 @@ function createGPU(canvas) {
     if(radius<8.&&floorT>0.){
       vec3 n=vec3(0,1,0);
       vec2 lamps=lamp(p,n,rd,.001,keyLight)+lamp(p,n,rd,.001,fillLight);
-      float l=.22-.08/(1.+radius*radius)+light*.84*lamps.x;
+      float l=.22-.08/(1.+radius*radius)+.84*lamps.x;
       tone=222.*sqrt(l/(1.+.4*l))*(1.-.14/(1.+radius*radius));
       tone=mix(tone,wall,smoothstep(3.,8.,radius));
     }
@@ -179,17 +358,18 @@ function createGPU(canvas) {
         if(studio==1){
           vec2 lamps=lamp(p,n,rd,e,keyLight)+lamp(p,n,rd,e,fillLight);
           float ambient=max(.12,1.-ao*.17);
-          float irradiance=(.24+.12*n.y)*ambient+light*lamps.x*(.45+.55*ambient);
-          float spec=(light*lamps.y+.14*pow(1.-min(1.,facing),4.))*ambient;
+          float irradiance=(.24+.12*n.y)*ambient+lamps.x*(.45+.55*ambient);
+          float spec=(lamps.y+.14*pow(1.-min(1.,facing),4.))*ambient;
           vec3 base=albedo/255.;
-          vec3 linear=base*base*irradiance+spec;
-          color=vec4(sqrt(linear/(1.+.66*linear)),1.);
+          vec3 linear=base*base*irradiance*(porcelain==1?1.38:1.)+spec;
+          color=vec4(sqrt(linear/(1.+(porcelain==1 ? .92 : .66)*linear)),1.);
           return;
         }
         vec3 L=normalize(vec3(0.,.72,0.)-.44*rd-.55*right);
         float sun=diff>0.?visibility(p+2.*e*n,L,4.,e):0.;
         float shade=(.34+light*diff*(.58+.42*sun)+.23*(1.-facing))*max(.15,1.-ao*.17)*max(.52,1.-float(i)*.004);
-        color=vec4((shade*albedo+light*pow(min(1.,diff),14.)*sun*25.+4.)/255.,1.);
+        float shine=light*pow(min(1.,diff),porcelain==1?48.:14.)*sun*(porcelain==1?72.:25.);
+        color=vec4((shade*albedo+shine+4.)/255.,1.);
         return;
       }
       t+=dist*.85;
@@ -210,6 +390,17 @@ function createGPU(canvas) {
     if(canvas.width!==s.w)canvas.width=s.w
     if(canvas.height!==s.h)canvas.height=s.h
     gl.viewport(0,0,s.w,s.h)
+    if(s.kind===7)gl.uniform3fv(loc('boxSettings'),mandelboxSettings(s.variant))
+    if(s.kind===6){
+      const balls=gasketSpheres(s.iterations,s.variant)
+      gl.uniform4fv(loc('balls[0]'),balls)
+      gl.uniform1i(loc('ballCount'),balls.length/4)
+    }
+    if(s.studio){
+      gl.uniform4f(loc('keyLight'),-2.3,3.6,2.85,s.keyLight??35)
+      gl.uniform4f(loc('fillLight'),3.65,3.5,-.35,s.fillLight??20)
+    }
+    gl.uniform1i(loc('porcelain'),s.porcelain?1:0)
     gl.uniform4fv(loc('julia'),s.julia)
     gl.uniform1f(loc('camDistance'),s.distance)
     for(const k of ['lift','twist','power','scale','light','w','h','refH'])gl.uniform1f(loc(k),s[k])

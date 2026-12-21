@@ -23,17 +23,28 @@ const themes=[
  ['Ember','#32181b','#d73b14','#ffdc55'],
  ['Lagoon','#08307c','#05cdda','#f6fda4'],
  ['Orchid','#32184f','#db45ed','#ffce65'],
- ['Silver','#424951','#a0a9b2','#ffffff']
+ ['Silver','#424951','#a0a9b2','#ffffff'],
+ ['White porcelain','#eef2f7','#fffdfa','#fffdf9']
 ]
-const names=['Mandelbulb','Menger sponge','Sierpinski','Octahedron','Julia','Apollonian']
-const variants=[
-  ['Classic','Equatorial bloom','Mirror bulb'],
-  ['Classic','Woven lattice','Tilted vaults'],
-  ['Tetrahedron','Pinwheel','Spiral reef'],
-  ['Classic','Star cluster','Crystal fern'],
-  ['Coral','Twin lobes','Dragon'],
-  ['Pearls','Honeycomb','Sea foam']
+// The array index is the shape ID used by both distance fields.
+const shapes=[
+  {name:'Mandelbulb',variants:['Classic','Equatorial bloom','Mirror bulb'],yaw:0.386,pitch:0.23,width:0.78},
+  {name:'Menger sponge',variants:['Classic','Woven lattice','Tilted vaults'],yaw:0.58,pitch:0.38,width:0.78},
+  {name:'Sierpinski',variants:['Tetrahedron','Pinwheel','Spiral reef'],yaw:0.26,pitch:0.16,width:0.78},
+  {name:'Octahedron',variants:['Classic','Star cluster','Crystal fern'],yaw:0.4,pitch:0.24,width:0.78},
+  {name:'Julia',variants:['Coral','Twin lobes','Dragon'],yaw:0.48,pitch:0.25,width:0.78},
+  {name:'Apollonian',variants:['Pearls','Honeycomb','Sea foam'],yaw:0.34,pitch:0.29,width:0.78},
+  {name:'Apollonian gasket',variants:['Tetrahedral','Open lattice','Inner core'],yaw:0.23,pitch:0.34,width:0.86,studio:true,porcelain:true},
+  {name:'Mandelbox',variants:['Classic','Citadel','Inverted'],yaw:0.53,pitch:0.52,width:1,studio:true},
+  {name:'Kleinian groups',variants:['Chambers','Tangent mirrors','Interlocking rings'],yaw:0.43,pitch:0.36,width:0.96,studio:true},
+  {name:'Jerusalem cube',variants:['Classic','Open frame','Narrow gates'],yaw:0.48,pitch:0.42,width:0.96,studio:true},
+  {name:'Menger snowflake',variants:['Crystal','Branching cross','Hexagonal weave'],yaw:0.36,pitch:0.28,width:0.96,studio:true},
+  {name:'Dodecahedral fractal',variants:['Golden cluster','Open lattice','Facets'],yaw:0.28,pitch:0.34,width:0.96,studio:true},
+  {name:'Quaternion Mandelbrot',variants:['Quadratic','Cubic','Quaternion twist'],yaw:0.48,pitch:0.29,width:0.96,studio:true},
+  {name:'3D Koch snowflake',variants:['Octahedral','Pyramid peaks','Rotated folds'],yaw:0.43,pitch:0.36,width:0.96,studio:true},
+  {name:'Amazing Surf',variants:['Breaking wave','Terraces','Whirlpool'],yaw:0.43,pitch:0.36,width:0.96,studio:true},
 ]
+const porcelain=themes.findIndex(([name])=>name==='White porcelain')
 const julias=[[-.2,.7,0,0],[-.65,.32,.28,.12],[-.54,-.48,.21,.23]]
 let variant=0,targetYaw,targetPitch,targetZoom
 const view=$('#view'),ctx=view.getContext('2d'),spin=$('#spin'),engine=$('#engine')
@@ -44,8 +55,8 @@ const makeCanvas=()=>document.createElement('canvas')
 let kind=0,theme=0,yaw,pitch,center,distance,zoom,historyStack
 function home(){
   if(autoZoom)setAuto(false)
-  targetYaw=yaw=[.386,.58,.26,.4,.48,.34][kind]
-  targetPitch=pitch=[.23,.38,.16,.24,.25,.29][kind]
+  targetYaw=yaw=shapes[kind].yaw
+  targetPitch=pitch=shapes[kind].pitch
   targetZoom=1
   center=[0,0,0];distance=3.85;zoom=1;historyStack=[]
 }
@@ -65,6 +76,11 @@ function slider(name,min,max,value,unit=''){
   return input
 }
 const power=slider('Power',2,16,8),twist=slider('Twist',-120,120,0,'°'),detail=slider('Base iterations',3,30,14),light=slider('Light intensity',10,180,100,'%')
+const keyLight=slider('Key light',0,70,35),fillLight=slider('Fill light',0,70,20)
+for(const input of [keyLight,fillLight]){
+  input.parentElement.hidden=true
+  input.ondblclick=()=>{input.value=input.defaultValue;input.oninput()}
+}
 // Keep the orbit pivot on the same material point when the twist changes.
 let previousTwist=0
 const syncTwist=twist.oninput
@@ -95,27 +111,49 @@ function scene(){
   const forward=[-sy*cp,-sp,-cy*cp],right=[cy,0,-sy],up=[-sy*sp,cp,-cy*sp]
   const aspect=Math.max(1,view.clientWidth)/Math.max(1,view.clientHeight)
   const compact=view.clientHeight<560
+  const width=shapes[kind].width
   const shift=(studio ? .078 : 0)+(compact ? .045 : 0)
-  return {studio,lift:shift/zoom,key:[studio,kind,variant,twist.value,power.value,detail.value,light.value,theme].join('/'),variant,julia:julias[variant],twist:+twist.value*Math.PI/180,forward,right,up,distance,eye:add(center,forward,-distance),kind,power:+power.value,iterations:+detail.value+Math.floor(Math.log2(zoom)*(kind===0?2:1)),
-    scale:Math.max(studio?1.12:.87,Math.min(1.36,(studio?570:480)/view.clientHeight),.78/aspect),light:light.value/100,
+  return {studio,porcelain:theme===porcelain,lift:shift/zoom,key:[studio,kind,variant,twist.value,power.value,detail.value,light.value,keyLight.value,fillLight.value,theme].join('/'),variant,julia:julias[variant],twist:+twist.value*Math.PI/180,forward,right,up,distance,eye:add(center,forward,-distance),kind,power:+power.value,iterations:+detail.value+Math.floor(Math.log2(zoom)*(kind===0?2:1)),
+    scale:Math.max(studio?1.12:.87,Math.min(1.36,(studio?570:480)/view.clientHeight),width,width/aspect),light:light.value/100,
+    keyLight:+keyLight.value,fillLight:+fillLight.value,
     palette:themes[theme].slice(1).map(c=>c.slice(1).match(/../g).map(v=>parseInt(v,16)))}
 }
 function select(container,index){
   Array.from($(container).children).forEach((b,i)=>b.setAttribute('aria-pressed',i===index))
 }
+function setTheme(i){
+  theme=i
+  $('#theme').value=themes[i][0]
+  select('#colors',i)
+}
+let previousLook
 function choose(i){
+  if(shapes[i].studio){
+    previousLook??={theme,studio}
+    setTheme(shapes[i].porcelain?porcelain:previousLook.theme)
+    setStudio(true)
+  }else if(previousLook){
+    setTheme(previousLook.theme)
+    setStudio(previousLook.studio)
+    previousLook=null
+  }
   kind=i;variant=0;home()
   select('#shapes',i)
+  $('#shapeName').textContent=shapes[i].name
   power.parentElement.hidden=i!==0
-  $('#variant').replaceChildren(...variants[i].map((v,j)=>new Option(v,j)))
+  $('#variant').replaceChildren(...shapes[i].variants.map((v,j)=>new Option(v,j)))
 }
 $('#variant').onchange=e=>{variant=+e.target.value;home();e.target.blur();request()}
-names.forEach((name,i)=>{
+shapes.forEach(({name,width},i)=>{
   const b=document.createElement('button'),c=makeCanvas()
-  b.title=name;b.append(c,i===1?'Menger':name);$('#shapes').append(b)
+  b.title=name
+  b.setAttribute('aria-label',name)
+  const caption=document.createElement('span')
+  caption.textContent=name==='Dodecahedral fractal'?'Dodecahedral':name
+  b.append(c,caption);$('#shapes').append(b)
   kind=i;home()
   c.width=104;c.height=78
-  let pixels=renderer({...scene(),w:104,h:78,scale:.79,thumb:true,iterations:9,palette:[[69,91,105],[174,193,203],[234,242,242]]}).tile(0,78)
+  let pixels=renderer({...scene(),w:104,h:78,scale:Math.max(.79,width-.04),lift:0,thumb:true,iterations:9,palette:[[69,91,105],[174,193,203],[234,242,242]]}).tile(0,78)
   c.getContext('2d').putImageData(new ImageData(pixels,104),0,0)
   b.onclick=()=>{
     choose(i);request()
@@ -125,10 +163,16 @@ choose(0)
 themes.forEach(([name,...colors],i)=>{
   const b=document.createElement('button')
   b.title=name;b.style.background='linear-gradient(115deg,'+colors.join(',')+')'
-  b.onclick=()=>{theme=i;$('#theme').value=name;select('#colors',i);request()}
+  if(i===porcelain){b.className='porcelain';b.textContent=name}
+  b.setAttribute('aria-label',name)
+  b.onclick=()=>{
+    if(previousLook)previousLook.theme=i
+    setTheme(i)
+    request()
+  }
   $('#colors').append(b)
 })
-$('#theme').value=themes[0][0];select('#colors',0)
+setTheme(0)
 
 // Keep WebGL separate from the display canvas so a context loss can switch to 2D immediately.
 const surface=makeCanvas()
@@ -139,12 +183,28 @@ let gpu,manual=false
 function init(){
   try{gpu=createGPU(surface)}catch(e){console.warn(e.message)}
 }
-init()
-manual=!!gpu?.software
-engine.title=manual?'Use WebGL 2':'Use CPU rendering'
-surface.onwebglcontextlost=e=>{e.preventDefault();gpu=null;request()}
-surface.onwebglcontextrestored=()=>{init();request()}
-const workerURL=URL.createObjectURL(new Blob([renderer.toString(),`
+function updateEngine(){
+  engine.disabled=!gpu
+  engine.title=!gpu?'WebGL 2 unavailable':manual?'Use WebGL 2':'Use CPU rendering'
+  engine.setAttribute('aria-pressed',manual)
+}
+// A failing graphics driver can lose the context repeatedly. Let the user opt back in.
+surface.addEventListener('webglcontextlost',e=>{
+  e.preventDefault()
+  gpu=null
+  manual=true
+  surface.hidden=true
+  updateEngine()
+  request()
+})
+surface.addEventListener('webglcontextrestored',()=>{
+  init()
+  updateEngine()
+})
+if(new URLSearchParams(location.search).get('renderer')!=='cpu')init()
+manual=!gpu||gpu.software
+updateEngine()
+const workerURL=URL.createObjectURL(new Blob([mandelboxSettings.toString(),'\n',gasketSpheres.toString(),'\n',renderer.toString(),`
 onmessage=({data:{id,s,start,end}})=>{
  const depth=new Float32Array(s.w*(end-start))
  const pixels=renderer(s).tile(start,end,depth)
@@ -289,6 +349,8 @@ function request(){
 document.addEventListener('visibilitychange',()=>{lastTick=0})
 function setStudio(enabled){
   studio=enabled
+  light.parentElement.hidden=studio
+  keyLight.parentElement.hidden=fillLight.parentElement.hidden=!studio
   document.body.classList.toggle('studio',studio)
   select('#modes',Number(studio))
   request()
@@ -297,8 +359,7 @@ on('normal',()=>setStudio(false))
 on('studio',()=>setStudio(true))
 engine.onclick=()=>{
   manual=!manual
-  engine.title=manual?'Use WebGL 2':'Use CPU rendering'
-  engine.setAttribute('aria-pressed',manual)
+  updateEngine()
   request()
 }
 function toggle(hide=$('aside').hidden===false){
@@ -313,7 +374,7 @@ on('help',()=>$('dialog').showModal())
 on('full',()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen())
 on('camera',()=>{
   const a=document.createElement('a')
-  a.download=(studio?'Forma-Studio-':'Forma-')+names[kind]+'-'+variants[kind][variant]+'-'+themes[theme][0]+'.png'
+  a.download=(studio?'Forma-Studio-':'Forma-')+shapes[kind].name+'-'+shapes[kind].variants[variant]+'-'+themes[theme][0]+'.png'
   a.href=(surface.hidden?view:surface).toDataURL();a.click()
 })
 spin.onchange=request

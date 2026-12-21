@@ -14,9 +14,12 @@
 <aside>
 <div class="line title"><i data-icon="tune"></i>Controls<button title="Hide controls" data-icon="right"></button></div>
 <section>
-<h2>Fractal</h2><div id="shapes"></div>
+<details id="gallery" open>
+<summary>Fractal <span id="shapeName"></span></summary>
+<div id="shapes" role="group" aria-label="Fractals"></div>
+</details>
 <label class="line variation">Variation<select id="variant"></select></label>
-<h2>Color theme <output id="theme"></output></h2><div id="colors"></div>
+<h2>Color &amp; material <output id="theme"></output></h2><div id="colors" role="group" aria-label="Color and material presets"></div>
 <div id="ranges"></div>
 <label class="line"><i data-icon="rotate"></i>Auto-rotate<input type="checkbox" id="spin"></label>
 </section>
@@ -31,7 +34,7 @@
 </main>
 <dialog><form method="dialog"><button data-icon="close" title="Close"></button></form>
 <h1>Explore in 3D</h1>
-<p>Studio suspends the fractal over a matte floor. Two white point lights illuminate the surface and cast shadows. Press S to switch modes.</p>
+<p>Studio suspends the fractal over a matte floor. Adjust Key light and Fill light separately. Double-click either slider to restore its default (35 for key, 20 for fill). Press S to switch modes.</p>
 <p>Drag or use the arrow keys to orbit. Shift-drag or right-drag to pan. Pinch or scroll over a feature to move closer.</p>
 <p>Double-click a surface to center it and zoom in. Use + and − to zoom, R to reset the camera, and H to toggle controls.</p>
 <p>Press Z or click Auto-zoom to travel toward the center. Choose how many seconds each doubling takes. Scroll, pinch or press Z again to stop. Auto-rotate can run at the same time.</p>
