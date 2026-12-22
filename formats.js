@@ -90,7 +90,26 @@ const formats=(()=>{
       }
       prev={width:w,height:h,data:a};levels.push(prev)
     }
-    return {levels,cdf,ambient:avg.map(v=>v*gain/area),gain,total}
+    // Convolve a low-resolution mip with the clamped cosine kernel once.
+    // Retain the HDR radiance range and store the normalized irradiance.
+    const coarse=levels.find(m=>m.width<=32&&m.height<=16)||prev
+    const directions=Array.from({length:coarse.width*coarse.height},(_,i)=>{
+      const a=2*Math.PI*((i%coarse.width+.5)/coarse.width-.5)
+      const b=Math.PI*(Math.floor(i/coarse.width)+.5)/coarse.height
+      return [Math.sin(b)*Math.sin(a),Math.cos(b),Math.sin(b)*Math.cos(a),Math.sin(b)]
+    })
+    const diffuse=new Float32Array(coarse.data.length)
+    directions.forEach(([x,y,z],i)=>{
+      let weight=0
+      directions.forEach(([a,b,c,area],j)=>{
+        const w=Math.max(0,a*x+b*y+c*z)*area
+        for(let k=0;k<3;k++)diffuse[3*i+k]+=w*coarse.data[3*j+k]
+        weight+=w
+      })
+      for(let k=0;k<3;k++)diffuse[3*i+k]/=weight
+    })
+    const irradiance={width:coarse.width,height:coarse.height,data:diffuse}
+    return {levels,cdf,irradiance,ambient:avg.map(v=>v*gain/area),gain,total}
   }
   const crcTable=Uint32Array.from({length:256},(_,v)=>{
     for(let i=0;i<8;i++)v=(v&1)?(v>>>1)^0xedb88320:v>>>1

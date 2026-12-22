@@ -7,6 +7,8 @@ const {frameClock,cadenceMeter,cameraForecast}=vm.runInNewContext(source('cadenc
   '\n;({frameClock,cadenceMeter,cameraForecast})')
 
 test('Presentation deadlines keep fractional refresh ratios without bursts or catch-up',()=>{
+  const native=frameClock()
+  assert.ok(native(0,Infinity)&&native(1,Infinity)&&native(2,Infinity))
   for(const refresh of [60,90,120,144])for(const target of [30,45,60,90,120]){
     const due=frameClock()
     let count=0

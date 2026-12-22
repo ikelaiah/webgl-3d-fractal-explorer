@@ -61,7 +61,7 @@ function createLab(){
     try{
       await load(id)
       if(map.value!==id)return
-      note.textContent=id?'HDR lighting active · CPU rendering':''
+      note.textContent=id?'HDR lighting active':''
       editLighting()
     }catch(e){note.textContent=e.message;map.value='';request()}
   }
@@ -151,7 +151,7 @@ function createLab(){
       policy.windows?'Auto tries hardware WebGL 2 on Windows and falls back to CPU if unavailable.':''
     if(!policy.windows&&!policy.forcedCPU&&!$('#deviceNote').textContent)$('#deviceNote').textContent='Auto tries WebGPU, WebGL 2, then CPU. Software drivers use CPU workers.'
   }
-  for(const id of ['adaptive','battery','flaw','showHDR'])$('#'+id).onchange=request
+  for(const id of ['adaptive','battery','flaw','showHDR','gpuAccumulation'])$('#'+id).onchange=request
   device.onchange=()=>{
     cadence.show()
     hardware.retry()

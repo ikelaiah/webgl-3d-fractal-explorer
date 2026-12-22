@@ -1,3 +1,12 @@
+// Same base AgX fit as developSteps, returned in display space.
+function agxGL(){
+  return `vec3 agxDisplay(vec3 x){
+    vec3 inset=mat3(.84248,.04233,.04238,.07843,.87847,.07843,.07922,.07917,.87914)*x;
+    vec3 t=clamp((log2(max(vec3(1e-8),inset))+12.47393)/16.5,0.,1.);
+    vec3 y=(((((15.5*t-40.14)*t+31.96)*t-6.868)*t+.4298)*t+.1191)*t-.00232;
+    return max(vec3(0.),mat3(1.19688,-.0529,-.05297,-.09802,1.1519,-.09804,-.09903,-.09896,1.15107)*y);
+  }`
+}
 const studioShader=`precision highp float;
   uniform vec3 eye,forward,right,up,p0,p1,p2;
   uniform vec4 julia;
@@ -338,10 +347,97 @@ const studioShader=`precision highp float;
     vec3 y=pow(c,vec3(2.2)),a=2.51-2.43*y,b=.03-.59*y;
     return filmic?(sqrt(b*b+.56*a*y)-b)/(2.*a):y;
   }
+  // @photo
+  uniform vec4 cardU[3],cardV[3],cardAxis[3];
+  uniform vec4 optics;
+  ${agxGL()}
+  uniform bool hasCards,grounded,multi,physicalGI;
+  uniform highp sampler2D panorama,cumulative,diffuseMap;
+  uniform vec4 hdrInfo;
+  uniform vec3 hdrSettings;
+  uniform bool showMap;
+  vec3 giAlbedo,giEnvironment;
+  vec3 turn(vec3 d,bool inverseTurn){
+    float a=rotation,b=hdrSettings.x;
+    mat3 rot=mat3(cos(a),0.,-sin(a),0.,1.,0.,sin(a),0.,cos(a));
+    mat3 tilt=mat3(1.,0.,0.,0.,cos(b),sin(b),0.,-sin(b),cos(b));
+    return inverseTurn?transpose(tilt*rot)*d:tilt*rot*d;
+  }
+  vec2 mapUV(vec3 d){
+    return vec2(fract(.5+atan(d.x,d.z)/6.2831853),acos(clamp(d.y,-1.,1.))/3.14159265);
+  }
+  vec3 panoramaAt(vec3 dir,float r){
+    float lod=max(r*r,hdrSettings.y)*hdrInfo.z;
+    return textureLod(panorama,mapUV(turn(dir,false)),lod).rgb*hdrInfo.x*envPower;
+  }
+  vec3 diffuseHDR(vec3 p,vec3 n,float e){
+    if(!multi)return textureLod(diffuseMap,mapUV(turn(n,false)),0.).rgb*hdrInfo.x*envPower;
+    // Invert the solid-angle-weighted luminance CDF. Mix with a cosine
+    // hemisphere to keep dark regions sampled in high-contrast maps.
+    ivec2 size=textureSize(cumulative,0);
+    vec3 l;
+    if(rand()<.5){
+      int low=0,high=size.x*size.y-1;
+      float u=rand();
+      for(int j=0;j<26&&low<high;j++){
+        int mid=(low+high)/2;
+        if(texelFetch(cumulative,ivec2(mid%size.x,mid/size.x),0).r<u)low=mid+1;
+        else high=mid;
+      }
+      vec2 uv=(vec2(low%size.x,low/size.x)+vec2(rand(),rand()))/vec2(size);
+      float a=6.2831853*(uv.x-.5),b=3.14159265*uv.y;
+      l=turn(vec3(sin(a)*sin(b),cos(b),cos(a)*sin(b)),true);
+    }else{
+      float a=6.2831853*rand(),z=2.*rand()-1.;
+      l=normalize(n+vec3(sqrt(1.-z*z)*vec2(sin(a),cos(a)),z));
+    }
+    float pdf=max(0.,dot(n,l))*.318309886;
+    if(pdf<=0.)return vec3(0.);
+    ivec2 at=min(size-1,ivec2(mapUV(turn(l,false))*vec2(size)));
+    vec3 energyIn=texelFetch(panorama,at,0).rgb;
+    float envPDF=(dot(energyIn,vec3(.213,.715,.072))+.000001)*hdrInfo.y;
+    return energyIn*(2.*pdf*hdrInfo.x*envPower*visibility(p+2.*e*n,l,8.,e)/(pdf+envPDF));
+  }
+  vec3 emitter(int i,vec3 p,out float flux){
+    vec3 delta = sources[i].xyz-p;
+    flux=sources[i].w;
+    if(!hasCards)return delta;
+    vec4 U=cardU[i],V=cardV[i],A=cardAxis[i];
+    if(U.w==5.){flux*=4.;return A.xyz*8.;}
+    if(multi&&U.w<3.){
+      vec2 strata=vec2(mod(sequence,2.),mod(floor(sequence*.5),2.));
+      vec2 st=.5*(strata+vec2(rand(),rand()))-.5;
+      if(U.w==1.)st=.5*sqrt(st.y+.5)*vec2(cos(6.2831853*st.x),sin(6.2831853*st.x));
+      delta+=st.x*U.xyz+st.y*V.xyz;
+    }
+    float r2=max(.04,dot(delta,delta)),c=dot(A.xyz,delta)/sqrt(r2);
+    flux*=pow(r2/16.,1.-.5*V.w);
+    if(U.w<3.)flux*=max(0.,c);
+    if(U.w==3.)flux*=clamp((c-A.w)*8./(1.-A.w),0.,1.);
+    return delta;
+  }
+  vec3 cardReflection(int i,vec3 delta,vec3 ray,float r){
+    vec4 U=cardU[i],V=cardV[i],A=cardAxis[i];
+    float c=dot(A.xyz,ray);
+    if(U.w>=3.||c<=0.)return vec3(0.);
+    float t=dot(A.xyz,delta)/c;
+    if(t<=0.)return vec3(0.);
+    vec3 q=t*ray-delta;
+    vec2 v=abs(vec2(dot(q,U.xyz),dot(q,V.xyz)))/max(vec2(.001),vec2(dot(U.xyz,U.xyz),dot(V.xyz,V.xyz)));
+    float edge=U.w==1.?length(v):max(v.x,v.y);
+    return lightColors[i]*clamp(.5+(.5-edge)/(.015+r*r*t),0.,1.)*sources[i].w/(8.+32.*r*r);
+  }
+  // @endPhoto
   vec3 sky(vec3 d){
+    // @photo
+    if(showMap&&hdrInfo.x>0.)return panoramaAt(d,0.);
+    // @endPhoto
     return mix(decode(skyTop),decode(skyBottom),clamp(.38-1.45*d.y,0.,1.));
   }
   vec3 room(vec3 d,float r){
+    // @photo
+    if(hdrInfo.x>0.)return panoramaAt(d,r);
+    // @endPhoto
     float a=atan(d.x,d.z)+rotation,blur=.018+r*r*.92;
     vec3 result=ambientRGB*(.23+.52*max(0.,d.y))+decode(skyBottom)*.34*max(0.,-d.y);
     for(int i=0;i<7;i++){
@@ -355,6 +451,9 @@ const studioShader=`precision highp float;
   }
   vec3 develop(vec3 value,vec2 uv){
     vec3 x=max(vec3(0.),value*exposure*balance*(1.-vignette*min(1.,2.2*dot(uv,uv))));
+    // @photo
+    if(optics.w>0.)return (agxDisplay(x)-.5)*contrast+.5;
+    // @endPhoto
     vec3 y=filmic?x*(2.51*x+.03)/(x*(2.43*x+.59)+.14):x;
     return (pow(y,vec3(1./2.2))-.5)*contrast+.5;
   }
@@ -365,12 +464,28 @@ const studioShader=`precision highp float;
     if(ground>0.){
       vec3 diffuse=vec3(0.);
       for(int i=0;i<3;i++){
+        // @photo
+        float flux;
+        vec3 delta=emitter(i,p,flux);
+        if(flux==0.)continue;
+        // @classic
         vec3 delta=sources[i].xyz-p;
+        // @endPhoto
         float r2=max(.04,dot(delta,delta)),r=sqrt(r2);
         vec3 L=delta/r;
+        // @photo
+        diffuse+=lightColors[i]*flux*max(0.,L.y)*visibility(p+vec3(0,.0012,0),L,r,.0006)/r2;
+        // @classic
         diffuse+=lightColors[i]*sources[i].w*max(0.,L.y)*visibility(p+vec3(0,.0012,0),L,r,.0006)/r2;
+        // @endPhoto
       }
       float shadow=1.-.38*exp(-radius*radius*.94/max(.1,-floorY-1.22));
+      // @photo
+      if(grounded&&radius<2.4){
+        float gap=max(0.,field(p));
+        shadow=(1.-.66*exp(-gap*19.))*(1.-.18*exp(-gap*3.));
+      }
+      // @endPhoto
       value=mix(value,decode(skyBottom)*(.17+.56*ambientRGB*envPower+.395*diffuse)*shadow,ground);
     }
     reflectivity=ground*reflection;
@@ -402,7 +517,25 @@ const studioShader=`precision highp float;
     float grain=surfaceB.y*grainAt(p,e);
     float r=clamp(surfaceA.x+grain*.23,.035,1.);
     float m=surfaceA.y,s=surfaceA.z,t=surfaceA.w,ior=surfaceB.x,coat=surfaceB.z;
+    // @photo
+    if(material==MAT_NERO||material==MAT_QUARTZ||material==MAT_OPAL){
+      float warp=1.5*noise3(p*2.)+.43*noise3(p*6.)+.14*noise3(p*22.)+.042*noise3(p*78.);
+      float band=abs(sin(dot(p,vec3(4.,2.8,1.6))+warp*6.));
+      grain=surfaceB.y*(material==MAT_NERO?17.*exp(-band*36.)+.4*(warp-1.):.52*(warp-1.)-.18*exp(-band*3.));
+    }
+    if(material==MAT_GLAZE)grain+=surfaceB.y*.28*(noise3(p*15.)-.5);
+    if(material==MAT_BRASS)grain+=surfaceB.y*.72*(noise3(p*9.)-.5);
+    if(material==MAT_SANDSTONE)grain+=surfaceB.y*.49*(noise3(p*vec3(4,38,5))-.54);
+    if(material==MAT_ANODISED||material==MAT_OXIDE)grain+=surfaceB.y*.24*sin(897.*p.y+7.*sin(5.*p.x+p.z))/(1.+110.*e);
+    r=clamp(surfaceA.x+grain*.23,.035,1.);
+    // @endPhoto
     vec3 albedo=tint*base*base;
+    // @photo
+    if(material==MAT_OPAL||material==MAT_OXIDE){
+      float strength=material==MAT_OPAL?.46:.85;
+      albedo*=1.-strength*.67+strength*cos(10.*nv+vec3(0.,2.0944,4.1888)+1.7*n.y+grain);
+    }
+    // @endPhoto
     if(material==MAT_PEARL||material==MAT_HOLO){
       float a=material==MAT_PEARL?.28:.85;
       albedo*=1.-a*.67+a*cos((material==MAT_HOLO?21.:10.)*nv+vec3(0.,2.0944,4.1888)+1.7*n.y+grain);
@@ -418,7 +551,14 @@ const studioShader=`precision highp float;
     float thickness=0.;
     if(scattering>0.)thickness=clamp(-field(p-.08*n),0.,.08)*3.;
     for(int i=0;i<3;i++){
+      // @photo
+      if(hasCards)spec+=cardReflection(i,sources[i].xyz-p,reflected,r);
+      float flux;
+      vec3 delta=emitter(i,p,flux);
+      if(flux==0.)continue;
+      // @classic
       vec3 delta=sources[i].xyz-p;
+      // @endPhoto
       float dist=max(.04,dot(delta,delta)),range=sqrt(dist);
       vec3 L=delta/range;
       float nl=dot(n,L);
@@ -430,16 +570,43 @@ const studioShader=`precision highp float;
         vec3 H=normalize(L-d);
         float nh=clamp(dot(n,H),0.,1.),vh=clamp(dot(L,H),0.,1.);
         float size=i==0?lightSize.x:i==1?lightSize.y:lightSize.z;
+        // @photo
+        if(hasCards&&(multi||cardU[i].w>=3.))size=0.;
+        // @endPhoto
         float f=pow(1.-vh,5.),a2=max(.00004,r*r*r*r+.05*size*size/dist);
         float den=nh*nh*(a2-1.)+1.,k=(r+1.)*(r+1.)/8.;
+        // @photo
+        if(physicalGI&&(material==MAT_GOLD||material==MAT_ALUMINIUM||material==MAT_CARBON||material==MAT_SATIN||material==MAT_ANODISED)){
+          vec3 tangent=normalize(cross(n,abs(n.y)<.95?vec3(0,1,0):vec3(0,0,1)));
+          float u=dot(tangent,H)/1.88,v=dot(cross(n,tangent),H)*1.88;
+          den=max(.00004,a2*nh*nh+u*u+v*v);
+        }
+        // @endPhoto
         float smith=nl/((max(.001,nv)*(1.-k)+k)*(nl*(1.-k)+k));
         float coating=1.-.991*nh*nh;
         term+=vis*smith/12.56637*((f0+(1.-f0)*f)*a2/(den*den)+coat*(.04+.96*f)*.009/(coating*coating));
       }
+      // @photo
+      result+=lightColors[i]*flux*term/dist;
+      // @classic
       result+=lightColors[i]*sources[i].w*term/dist;
+      // @endPhoto
     }
+    // @photo
+    giAlbedo=albedo;
+    vec3 irradiance=ambientRGB*envPower*(.72+.33*n.y)*ao;
+    if(hdrInfo.x>0.&&weight>0.)irradiance=diffuseHDR(p,n,e);
+    spec*=optics.y;
+    float glaze=physicalGI?1.-coat*(.04+.96*edge):1.;
+    giEnvironment=glaze*weight*albedo*(1.-fresnel)*irradiance+
+      spec*(glaze*fresnel*(1.-.48*r)+coat*(.04+.96*edge))*(.2+.8*ao);
+    result=result*(.6+.4*ao)+giEnvironment+surfaceB.w*albedo;
+    if(physicalGI&&material==MAT_SATIN)result+=.14*sqrt(albedo)*pow(1.-nv,2.);
+    if(physicalGI&&material==MAT_VELVET)result+=(.1+sqrt(albedo))*pow(1.-nv,2.)*nv*.83;
+    // @classic
     result=result*(.6+.4*ao)+weight*albedo*(1.-fresnel)*ambientRGB*envPower*(.72+.33*n.y)*ao+surfaceB.w*albedo;
     result+=spec*(fresnel*(1.-.48*r)+coat*(.04+.96*edge))*(.2+.8*ao);
+    // @endPhoto
     if(material==MAT_VELVET)result+=(.1+sqrt(albedo))*pow(1.-nv,3.)*.83;
     if(t>0.){
       vec3 rd=refract(d,n,1./ior);
@@ -476,6 +643,9 @@ const studioShader=`precision highp float;
     float ao=0.;
     for(int m=1;m<=5;m++){
       float r=e*pow(2.8,float(m));
+      // @photo
+      r*=optics.x;
+      // @endPhoto
       ao+=max(0.,1.-field(p+n*r)/r);
     }
     float facing=clamp(dot(n,-rd),0.,1.);
@@ -542,6 +712,9 @@ const studioShader=`precision highp float;
     float alpha=1.;
     guide=vec4(0.,1.,0.,-12.);
     bool floorRay=false;
+    // @photo
+    vec3 pendingEnvironment=vec3(0.);
+    // @endPhoto
     for(int bounce=0;bounce<14;bounce++){
       float floorT=rd.y<-.000001?(floorY-origin.y)/rd.y:1e10;
       float t=0.,end=min(floorT,8.);
@@ -567,8 +740,45 @@ const studioShader=`precision highp float;
         vec3 n=surfaceNormal;
         if(bounce==0)guide=vec4(n,t*dot(rd,forward));
         if(floorRay){result*=1.-weight.x;floorRay=false;}
+        // @photo
+        if(physicalGI&&multi){
+          // A secondary hit replaces the estimated environment at its
+          // parent. Retain that estimate on misses and terminated paths.
+          result-=pendingEnvironment;
+          pendingEnvironment=weight*giEnvironment;
+        }
+        // @endPhoto
         result+=weight*surface;
         if(bounce>=bounces)break;
+        // @photo
+        if(physicalGI&&multi){
+          vec3 u=normalize(cross(n,abs(n.y)<.95?vec3(0,1,0):vec3(0,0,1))),v=cross(n,u);
+          float chance=clamp(.16+.7*surfaceA.y+.1*surfaceB.z,.1,.92);
+          float phi=6.2831853*rand(),x=rand(),a2=max(.00004,pow(surfaceA.x,4.));
+          bool glossy=rand()<chance;
+          float z=glossy?sqrt((1.-x)/(1.+(a2-1.)*x)):sqrt(1.-x);
+          vec3 l=n*z+sqrt(max(0.,1.-z*z))*(u*cos(phi)+v*sin(phi));
+          if(glossy)l=reflect(rd,l);
+          float nl=dot(n,l);
+          if(nl<=0.)break;
+          vec3 H=normalize(l-rd);
+          float nh=max(0.,dot(n,H)),vh=max(.0001,dot(l,H));
+          float den=1.+(a2-1.)*nh*nh,D=a2/(3.14159265*den*den);
+          float pdf=(1.-chance)*nl*.318309886+chance*D*nh/(4.*vh);
+          float k=pow(1.+surfaceA.x,2.)/8.,nv=max(.001,-dot(n,rd));
+          float G=nl/(4.*(nv*(1.-k)+k)*(nl*(1.-k)+k));
+          float f=(surfaceB.x-1.)/(surfaceB.x+1.);
+          vec3 F=mix(mix(vec3(2.*f*f),giAlbedo,surfaceA.y)*surfaceA.z,vec3(1.),pow(max(0.,1.-vh),5.));
+          weight*=((1.-surfaceA.y)*giAlbedo*(1.-F)*nl*.318309886+F*D*G)/max(.00001,pdf);
+          if(bounce>=2){
+            float survive=clamp(max(weight.x,max(weight.y,weight.z)),.12,.92);
+            if(rand()>=survive)break;
+            weight/=survive;
+          }
+          weight=min(weight,vec3(8.));
+          origin=p+n*e*5.;rd=l;continue;
+        }
+        // @endPhoto
         vec3 diffuse=normalize(n+vec3(rand()-.5,rand()-.5,rand()-.5)*1.1);
         float polished=clamp(surfaceA.y+.5*(1.-surfaceA.x),0.,1.);
         if(rand()<polished){
@@ -591,24 +801,36 @@ const studioShader=`precision highp float;
       origin.y=floorY;
       float reflectivity=0.;
       vec3 bg=backdrop(origin,rd,reflectivity);
+      // @photo
+      if(bounce>0&&physicalGI&&multi)result-=pendingEnvironment;
+      // @endPhoto
       if(bounce>0){result+=weight*bg;break;}
       result=bg;
       if(reflectivity<=0.)break;
       weight=vec3(reflectivity);
       floorRay=true;
       rd.y=-rd.y;
+      // @photo
+      if(multi&&optics.z>0.){
+        float a=rand()*6.2831853;
+        rd=normalize(rd+vec3(cos(a),0.,sin(a))*sqrt(rand())*optics.z*optics.z);
+      }
+      // @endPhoto
     }
     color=vec4(linearPass?clamp(result,0.,64.):develop(result,pixel/frame.xy-.5),alpha);
   }
   `
 
 // Remove unrelated distance fields before ANGLE translates and inlines GLSL.
-function shapeShader(kind,studio,variant=0,topDown=true){
+function shapeShader(kind,studio,variant=0,topDown=true,photo=false){
   const lines=[]
-  let include=true
+  let include=true,parent=true
   for(const line of studioShader.split('\n')){
     const tag=line.trim()
-    if(tag.startsWith('// @shapes '))include=tag.split(' ').slice(2).includes(String(kind))
+    if(tag==='// @photo'){parent=include;include=parent&&studio&&photo}
+    else if(tag==='// @classic')include=studio&&!photo
+    else if(tag==='// @endPhoto')include=parent
+    else if(tag.startsWith('// @shapes '))include=tag.split(' ').slice(2).includes(String(kind))
     else if(tag==='// @endShapes'){
       include=true
       if(![1,2,3].includes(kind))lines.push('    return 1e10;')
@@ -669,7 +891,7 @@ function webGLContext(canvas,hardwareOnly=false){
 function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) {
   if(!context)return
   const {gl}=context
-  let program,activeKey
+  let program,activeKey,photoSettings
   const uniforms=new Map()
   const programs=source?null:shaderCache(3,p=>gl.deleteProgram(p))
   function compile(fragment){
@@ -698,13 +920,13 @@ function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) 
   const draw=(s,offscreen=false)=>{
     // Uniform locations are scoped to a linked program.
     if(!source){
-      const key=[s.kind,s.variant,s.studio].join('/')
+      const key=[s.kind,s.variant,s.studio,!!s.photoGL].join('/')
       if(key!==activeKey){
         if(program)programs.park(activeKey,program)
         uniforms.clear()
         program=programs.take(key)
         if(program)gl.useProgram(program)
-        else compile(shapeShader(s.kind,s.studio,s.variant,false))
+        else compile(shapeShader(s.kind,s.studio,s.variant,false,s.photoGL))
         activeKey=key
       }
     }
@@ -714,6 +936,7 @@ function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) 
       gl.viewport(0,0,s.w,s.h)
     }
     configureShader(s,gl,loc)
+    if(s.studio&&s.photoGL){photoSettings??=photoUniforms(gl);photoSettings(s,loc)}
     gl.drawArrays(gl.TRIANGLES,0,3)
   }
   draw.device=context.device
@@ -754,11 +977,21 @@ function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) 
       gl.bindTexture(gl.TEXTURE_2D,maskTexture)
       gl.useProgram(program)
     }
-    function trace(s){
+    function trace(s,mask=maskTexture){
       gl.activeTexture(gl.TEXTURE0)
-      gl.bindTexture(gl.TEXTURE_2D,maskTexture)
+      gl.bindTexture(gl.TEXTURE_2D,mask)
       gl.useProgram(program)
       draw({...s,linear:true,strip:0},true)
+    }
+    let accumulate,idle
+    draw.batch=async(s,from,rows)=>{
+      try{
+        clearTimeout(idle)
+        accumulate??=progressiveGL(gl,trace)
+        const result=await accumulate(s,from,rows)
+        if(result.data)idle=setTimeout(()=>{accumulate.release();restore()},8000)
+        return result
+      }finally{restore()}
     }
     draw.stream=async(s,from,rows)=>{
       let result
@@ -822,7 +1055,9 @@ function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) 
 function configureShader(s,gl,loc){
     const pass=s.pass||0, multi=s.linear&&s.samples>1
     const dx=multi?(pass+1)*.754877666%1-.5:0,dy=multi?(pass+1)*.569840291%1-.5:0
-    const radius=multi&&s.dof?s.distance*.025*(s.focal/32)**2/s.aperture*Math.sqrt((pass+1)*.618034%1):0
+    const sector=Math.PI/(s.blades||1)
+    const apertureShape=s.blades?Math.cos(sector)/Math.cos(pass*2.4%(2*sector)-sector):1
+    const radius=multi&&s.dof?apertureShape*s.distance*.025*(s.focal/32)**2/s.aperture*Math.sqrt((pass+1)*.618034%1):0
     gl.uniform4fv(loc('frame'),[s.frameWidth||s.w,s.frameHeight||s.h,s.left||0,s.top||0])
     gl.uniform4fv(loc('jitter'),s.shift?[...s.shift,0,0]:[dx,dy,0,0])
     gl.uniform4fv(loc('lens'),[radius*Math.cos(pass*2.4),radius*Math.sin(pass*2.4),radius?s.focus*s.distance:0,0])
@@ -869,7 +1104,7 @@ function configureShader(s,gl,loc){
       gl.uniform1i(loc('panelCount'),room.panels.length)
       gl.uniform4fv(loc('panels[0]'),room.panels.flatMap(p=>p.slice(0,4)))
       gl.uniform3fv(loc('energy[0]'),room.panels.flatMap(p=>p.slice(4)))
-      if(multi)sources.forEach((src,i)=>{
+      if(multi&&!s.cards)sources.forEach((src,i)=>{
         const size=s.sizes[i]
         src[0]+=size*((pass*.618034+i*.43+.25)%1-.5)
         src[2]+=size*((pass*.414214+i*.61+.75)%1-.5)
@@ -884,3 +1119,72 @@ function configureShader(s,gl,loc){
     for(const k of ['eye','forward','right','up'])gl.uniform3fv(loc(k),s[k])
     s.palette.forEach((p,i)=>gl.uniform3fv(loc('p'+i),p))
  }
+
+// Cache one panorama per context. Texture units 0–3 belong to the motion
+// and sampling paths. Bind a complete neutral texture when no map is set.
+function photoUniforms(gl){
+  const textures=[4,5,6].map(()=>gl.createTexture())
+  let key,info,ambient
+  function image(level,{width,height,data},scalar=false){
+    gl.texImage2D(gl.TEXTURE_2D,level,scalar?gl.R32F:gl.RGB32F,width,height,0,scalar?gl.RED:gl.RGB,gl.FLOAT,data)
+  }
+  return (s,loc)=>{
+    const id=s.hdrId||''
+    if(key!==id){
+      const map=s.hdr||(id&&typeof panoramas!=='undefined'&&panoramas.get(id))
+      if(id&&(!map||!gl.getExtension('OES_texture_float_linear')))throw Error('HDR filtering unavailable')
+      const base=map?.levels?.[0]||{width:1,height:1,data:new Float32Array(3)}
+      let last=0
+      textures.forEach((texture,i)=>{
+        gl.activeTexture(gl.TEXTURE4+i)
+        gl.bindTexture(gl.TEXTURE_2D,texture)
+        const filter=id&&i!==1?gl.LINEAR:gl.NEAREST
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,filter)
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,filter)
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+        if(!id)image(0,base)
+        else if(i===1)image(0,{...base,data:map.cdf},true)
+        else if(i===2)image(0,map.irradiance)
+        else{
+          for(const [level,m] of map.levels.entries()){
+            if(m.width!==(base.width>>level)||m.height!==(base.height>>level)){
+              // Imported panoramas may have odd sizes. WebGL requires
+              // floor-sized mip levels, while CPU filters use ceil.
+              const width=base.width>>level,height=base.height>>level
+              const data=new Float32Array(width*height*3)
+              for(let y=0;y<height;y++)data.set(m.data.subarray(y*m.width*3,(y*m.width+width)*3),y*width*3)
+              image(level,{width,height,data})
+            }else image(level,m)
+            last=level
+          }
+          gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,last)
+          gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
+        }
+      })
+      info=id?[map.gain,base.width*base.height/(2*Math.PI**2*map.total),last,0]:[0,0,0,0]
+      ambient=map?.ambient
+      key=id
+    }
+    ;['panorama','cumulative','diffuseMap'].forEach((name,i)=>{
+      gl.activeTexture(gl.TEXTURE4+i)
+      gl.bindTexture(gl.TEXTURE_2D,textures[i])
+      gl.uniform1i(loc(name),4+i)
+    })
+    gl.activeTexture(gl.TEXTURE0)
+    gl.uniform4fv(loc('hdrInfo'),info)
+    gl.uniform3fv(loc('hdrSettings'),[(s.elevation||0)*Math.PI/180,s.hdrBlur||0,0])
+    if(ambient)gl.uniform3fv(loc('ambientRGB'),ambient)
+    gl.uniform1i(loc('showMap'),s.showHDR?1:0)
+    gl.uniform1i(loc('hasCards'),s.cards?1:0)
+    gl.uniform1i(loc('grounded'),s.contactY!=null?1:0)
+    gl.uniform1i(loc('multi'),s.linear&&s.samples>1?1:0)
+    gl.uniform1i(loc('physicalGI'),s.transport==='Physical'?1:0)
+    gl.uniform4fv(loc('optics'),[s.aoRadius??1,s.reflectPower??1,s.floorRough||0,+!!s.agx])
+    if(s.cards){
+      gl.uniform4fv(loc('cardU[0]'),s.cards.flatMap(c=>[...c.u,c.type]))
+      gl.uniform4fv(loc('cardV[0]'),s.cards.flatMap(c=>[...c.v,c.falloff]))
+      gl.uniform4fv(loc('cardAxis[0]'),s.cards.flatMap(c=>[...c.axis,c.cone]))
+      if(s.linear&&s.samples>1)gl.uniform1f(loc('sharpness'),300)
+    }
+  }
+}

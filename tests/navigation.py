@@ -158,6 +158,49 @@ def exercise(browser, url):
         }""", kind)
     assert not errors, errors
     print('All 15 WebGL and WebGPU previews and final renders passed')
+    page.evaluate("""async()=>{
+      // Compile the extended material and light code for each formula.
+      const canvas=new OffscreenCanvas(1,1)
+      const gl=createGPU(canvas)
+      for(const kind of shapes.keys()){
+        const s={...scene(),kind,photoGL:true,variant:0,w:12,h:12,refH:12,samples:1,pass:0,bounces:0}
+        const [pixels]=await gl.sample(s,0,12)
+        if(!pixels.every(Number.isFinite))throw Error('Photo shader '+kind)
+      }
+      canvas.getContext('webgl2').getExtension('WEBGL_lose_context')?.loseContext()
+      await lab.load('studio_small_03.hdr')
+      for(const name of Object.keys(photographs)){
+        $('#photograph').value=name;$('#photograph').onchange()
+        if(scene().material!==photographs[name][0])throw Error('Missing preset '+name)
+      }
+      $('#photograph').value='Porcelain Gallery';$('#photograph').onchange()
+      const device=graphicsDevice('WebGL 2',0,0,true)
+      try{
+        for(const hdrId of ['', 'studio_small_03.hdr']){
+          const s={...scene(),hdrId,samples:12,bounces:1,w:64,h:48,refH:48,adaptive:true,transport:'Physical'}
+          const n=s.w*s.h,acc=accumulation(s,n)
+          for(let pass=0;pass<s.samples;pass++){
+            const [rgb,g]=await device.sample({...s,pass,skipGuide:!!pass},0,s.h,acc.active)
+            acc.add(rgb,0,pass,g);acc.check(pass+1)
+          }
+          let res
+          for(let pass=0;pass<s.samples;pass++){
+            const frame={...s,batchGL:true,pass,showPass:!pass}
+            await device.strip(frame,0,20)
+            res=await device.strip(frame,20,s.h-20)
+            if(!pass&&!res.preview?.some(v=>v>0))throw Error('Empty progressive preview')
+          }
+          if(res.remaining!==acc.remaining||res.remaining===n)throw Error('GPU convergence mismatch')
+          if(!res.data?.every(Number.isFinite)||!acc.guide.every((v,i)=>v===res.data[4*n+i]))
+            throw Error('GPU guide mismatch')
+          const expected=develop(s,acc.resolve(s.samples),s.samples)
+          const actual=develop(s,res.data.subarray(0,4*n),s.samples)
+          if(actual.some((v,i)=>Math.abs(v-expected[i])>1))throw Error('GPU accumulation mismatch')
+        }
+      }finally{device.close()}
+    }""")
+    assert not errors, errors
+    print('Photographic shaders, HDR sampling and GPU accumulation passed')
     page.close()
 
 

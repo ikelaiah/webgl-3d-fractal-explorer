@@ -48,10 +48,10 @@ test('Windows Studio Auto uses the isolated WebGL worker and preserves CPU-only 
   })
   const scene={studio:true,engineMode:'Auto',kind:2,variant:1,distance:1,
     pedestal:'None',floorMaterial:'Seamless',reflectPower:1,properties:[0,0,0,0]}
-  for(const feature of [{hdrId:'studio'},{magnification:800},{engineMode:'CPU'}]){
+  for(const feature of [{placement:'Wall mounted'},{hdrId:'studio',photoGL:true,engineMode:'WebGPU'},{magnification:800},{engineMode:'CPU'}]){
     assert.equal(await scheduler.choose({...scene,...feature}),null)
   }
-  assert.equal((await scheduler.choose(scene)).name,'WebGL 2')
+  assert.equal((await scheduler.choose({...scene,hdrId:'studio',photoGL:true})).name,'WebGL 2')
   assert.deepEqual(calls,[['WebGL 2',2,1]])
 })
 

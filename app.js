@@ -145,7 +145,7 @@ function showBackground(){
   sky[0].parentElement.firstChild.textContent=background.value==='Solid'?'Color':'Top'
 }
 background.onchange=()=>{showBackground();editLighting()}
-let editor,lab
+let editor,lab,photo
 function applyPreset(name){
   editor?.resetSet();lab?.resetLights()
   preset.value=name
@@ -154,11 +154,14 @@ function applyPreset(name){
     input.sync?.()
   }
   background.value='Gradient'
+  photo?.resetLights()
   showBackground()
 }
 applyPreset('Product photography')
 editor=createStudioControls()
 lab=createLab()
+photo=createPhotography()
+createBenchmark()
 editor.mode(false)
 preset.onchange=()=>{applyPreset(preset.value);request()}
 $('#resetLights').onclick=()=>{applyPreset('Product photography');request()}
@@ -206,7 +209,9 @@ function scene(){
   const lighting=studio?{...studioSettings(),...editor.snapshot(),...lab.snapshot()}:{}
   // Keep the studio camera above its floor without limiting close orbits.
   if(studio){
-    const limit=Math.asin(Math.max(-1,Math.min(1,(.1-lighting.height-center[1])/distance)))
+    photo.prepare(lighting)
+    const floor=lighting.placement==='Wall mounted'?-Infinity:lighting.contactY??-lighting.height
+    const limit=Math.asin(Math.max(-1,Math.min(1,(.1+floor-center[1])/distance)))
     pitch=Math.max(pitch,limit)
     targetPitch=Math.max(targetPitch,limit)
   }
@@ -444,7 +449,8 @@ async function drawStudioGPU(next,session){
           continue
         }
         const camera=bitmapContext?()=>current:null
-        const stream=flight&&camera?{...flight.options,id:flight.id}:null
+        const stream=flight&&camera?{...flight.options,id:flight.id,
+          cursor:zoom!==targetZoom?[.5+anchorX,.5-anchorY]:[-1,-1]}:null
         const result=await lab.hardware.submit({backend,camera,stream},s,0,s.h,null,live,()=>{})
         if(!result||!live()){result?.bitmap?.close();continue}
         if(result.stats){
@@ -722,6 +728,7 @@ function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,fin
 function publish(ready){
   const {s,pixels}=ready
   if(s.region){lab.publishRegion(s,pixels);return}
+  photo.paint(ready)
   if(!s.ortho)motionFor(s).remember({s,pixels,depths:ready.depths})
   if(view.width!==s.w)view.width=s.w
   if(view.height!==s.h)view.height=s.h
@@ -845,10 +852,11 @@ function tick(now){
 function draw(preview,intermediate=false,fullDetail=false,now=performance.now()){
   const s=scene(),w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
   if(preview&&output.reuse(s,w,h))return true
+  if(preview)photo.clearOverlay()
   const previewGL=!policy.windows&&(s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)))
   const windowsGPU=policy.windows&&!policy.forcedCPU&&!studio&&!manual&&zoom<800
   const studioGPU=policy.windows&&studio&&(preview||intermediate)&&lab.hardware.supports(s)
-  const useGPU=windowsGPU||studioGPU||gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:((preview||intermediate)&&previewGL&&!s.hdrId&&!s.imperfection&&!s.anisotropy&&!s.film&&s.reflectPower===1&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
+  const useGPU=windowsGPU||studioGPU||gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:((preview||intermediate)&&previewGL&&s.placement!=='Wall mounted'&&!s.imperfection&&!s.anisotropy&&!s.film&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
   const full=Math.min(devicePixelRatio,Math.sqrt((useGPU&&!policy.windows?3500000:1600000)/(w*h)))
   const adaptive=policy.windows&&!useGPU&&!fullDetail&&(!studio||adaptiveStudio(s))
   let settled=adaptive?interactiveBudget(previewRate,studio):Infinity
@@ -945,6 +953,7 @@ function setStudio(enabled){
   if(enabled)closeNormalGPU(true)
   else{projection.stop();lab.hardware.release(true);surface.hidden=true}
   studio=enabled
+  photo.sync()
   updateEngine()
   editor.mode(studio)
   lab.show()

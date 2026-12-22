@@ -27,7 +27,19 @@ const materials={
   velvet:    {name:'Velvet',            tint:[.26,.012,.039],diffuse:.86,gloss:9,shine:.15,mirror:0,edge:.66},
   carbon:    {name:'Carbon fibre',      tint:[.047,.058,.077],diffuse:.6,gloss:78,shine:.82,mirror:.2,edge:.24},
   holo:      {name:'Holographic metal', tint:[.89,.94,1],diffuse:.23,gloss:130,shine:2.3,mirror:.82,edge:.14,metal:true},
-  concrete:  {name:'Matte concrete',    tint:[.46,.445,.43],diffuse:1,gloss:7,shine:.09,mirror:0,edge:.05}
+  concrete:  {name:'Matte concrete',    tint:[.46,.445,.43],diffuse:1,gloss:7,shine:.09,mirror:0,edge:.05},
+  bone:      {name:'Bone china',tint:[1,.94,.81],diffuse:1.26,gloss:146,shine:1.7,mirror:.06,edge:.18},
+  quartz:    {name:'Rose quartz',tint:[1,.47,.55],diffuse:.87,gloss:102,shine:1.31,mirror:.09,edge:.44},
+  nero:      {name:'Black marble',tint:[.033,.034,.042],diffuse:1,gloss:140,shine:1.8,mirror:.13,edge:.21},
+  silver:    {name:'Polished silver',tint:[.98,.97,.94],diffuse:.06,gloss:240,shine:3,mirror:.96,edge:.08,metal:true},
+  brass:     {name:'Tarnished brass',tint:[.61,.39,.11],diffuse:.48,gloss:60,shine:1.37,mirror:.42,edge:.13,metal:true},
+  anodised:  {name:'Anodised aluminium',tint:[.16,.41,.66],diffuse:.4,gloss:72,shine:1.56,mirror:.48,edge:.14,metal:true},
+  opal:      {name:'Opal',tint:[.68,.92,.89],diffuse:1.08,gloss:105,shine:1.15,mirror:.14,edge:.37},
+  acrylic:   {name:'Smoked acrylic',tint:[.19,.16,.15],diffuse:.26,gloss:144,shine:1.54,mirror:.16,edge:.44},
+  sandstone: {name:'Sandstone',tint:[.88,.49,.23],diffuse:1.04,gloss:10,shine:.1,mirror:0,edge:.045},
+  glaze:     {name:'Glazed terracotta',tint:[.66,.14,.046],diffuse:1,gloss:158,shine:1.66,mirror:.085,edge:.17},
+  oxide:     {name:'Iridescent titanium',tint:[.82,.71,.94],diffuse:.24,gloss:114,shine:2.22,mirror:.76,edge:.21,metal:true},
+  mercury:   {name:'Liquid mercury',tint:[.65,.69,.75],diffuse:.024,gloss:330,shine:3.52,mirror:1,edge:.12,metal:true}
 }
 
 // Roughness, metalness, specular level, transmission, IOR, texture, coat, emission, scattering.
@@ -45,7 +57,13 @@ const surfaceDefaults={
   amber:[.19,0,.52,.62,1.56,.36,.22,0,.24], wax:[.53,0,.33,.12,1.43,.16,.03,0,.94],
   clay:[.83,0,.28,0,1.5,.52,0,0,.05], velvet:[.92,0,.18,0,1.4,.54,0,0,.1],
   carbon:[.29,.38,.45,0,1.5,.91,.6,0,0], holo:[.19,.97,.95,0,1.5,.3,.23,0,0],
-  concrete:[.88,0,.25,0,1.5,.79,0,0,0]
+  concrete:[.88,0,.25,0,1.5,.79,0,0,0],
+  bone:[.16,0,.55,0,1.54,.08,.72,0,.29], quartz:[.28,0,.52,.35,1.55,.47,.18,0,.62],
+  nero:[.16,0,.49,0,1.53,.93,.46,0,.02], silver:[.09,1,.98,0,1.5,.06,.05,0,0],
+  brass:[.46,.83,.83,0,1.5,.9,0,0,0], anodised:[.36,.78,.85,0,1.5,.68,.21,0,0],
+  opal:[.21,.09,.56,.12,1.45,.49,.44,0,.56], acrylic:[.19,0,.5,.72,1.49,.04,.07,0,0],
+  sandstone:[.84,0,.27,0,1.54,.93,0,0,.07], glaze:[.19,0,.52,0,1.55,.39,.82,0,.06],
+  oxide:[.24,.94,.94,0,1.5,.24,.26,0,0], mercury:[.038,1,.99,0,1.5,0,0,0,0]
 }
 
 function appearance(s){
@@ -61,7 +79,7 @@ function appearance(s){
   return {finish,id,sources,colors:[s.keyColor??white,s.fillColor??white,s.rimColor??white],
     top:s.backgroundTop??[.34,.38,.45],bottom:s.backgroundBottom??[.72,.75,.8],
     // Taller plinths lower the floor once the top reaches the sculpture.
-    floor:-Math.max(s.height??1.55,s.pedestal&&s.pedestal!=='None'?1.35+(s.pedestalHeight??.22):0),reflection:s.reflection??0,occlusion:s.studio?(s.occlusion??1):1,
+    floor:s.contactY??-Math.max(s.height??1.55,s.pedestal&&s.pedestal!=='None'?1.35+(s.pedestalHeight??.22):0),reflection:s.reflection??0,occlusion:s.studio?(s.occlusion??1):1,
     exposure:2**(s.exposure??0),contrast:s.contrast??1,
     sharpness:1/(.012+.22*softness)}
 }

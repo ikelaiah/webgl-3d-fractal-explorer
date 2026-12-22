@@ -120,6 +120,7 @@ function createStudioControls(){
     arm(!focusing)
   }
   $('#resetCamera').onclick=()=>{
+    photo.resetCamera()
     for(const [el,v] of [[focal,32],[aperture,2.8],[focus,83],[temperature,6500],[bloom,8],[vignette,0]])read(el,v)
     projection.selectedIndex=0;dof.checked=false;film.checked=true
     arm(false);showSettings();request()

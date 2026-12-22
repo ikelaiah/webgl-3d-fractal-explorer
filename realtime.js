@@ -52,10 +52,12 @@ function realtimeGL(gl,canvas,trace){
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
     const loc=k=>gl.getUniformLocation(program,k)
     const params=loc('p[0]'),config=loc('config'),jitter=loc('offsets')
+    const cursor=loc('cursor')
     const slots=['previous','geometry','fresh','guide'].map(loc)
-    return (textures,transform,settings,offsets)=>{
+    return (textures,transform,settings,offsets,focus)=>{
       gl.useProgram(program)
       textures.forEach((texture,i)=>{bind(i,texture);gl.uniform1i(slots[i],i)})
+      if(cursor)gl.uniform2fv(cursor,focus||[-1,-1])
       if(params)gl.uniform4fv(params,transform)
       if(config)gl.uniform4fv(config,settings)
       if(jitter)gl.uniform4fv(jitter,offsets)
@@ -66,6 +68,7 @@ function realtimeGL(gl,canvas,trace){
   const history=`
     uniform highp sampler2D previous,geometry;
     uniform vec4 p[7],config,offsets;
+    uniform vec2 cursor;
     layout(location=0) out vec4 color;
     layout(location=1) out vec4 normalDepth;
     // Inverse project along the new ray. Reject silhouettes and depth
@@ -107,6 +110,7 @@ function realtimeGL(gl,canvas,trace){
     void main(){
       gl_FragDepth=1.; color=normalDepth=vec4(0.);
       ivec2 pos=ivec2(gl_FragCoord.xy),hit;
+      if(distance(gl_FragCoord.xy/p[3].xy,cursor)<.115)return;
       if(((pos.x+pos.y+int(config.x))&1)!=0)return;
       vec4 g;
       if(!lookup(hit,g)||!smoothPatch(hit))return;
@@ -128,13 +132,15 @@ function realtimeGL(gl,canvas,trace){
       if(color.a<0.||!lookup(hit,g))return;
       if(abs(g.w-normalDepth.w)>.012*abs(normalDepth.w)||dot(g.xyz,normalDepth.xyz)<.96)return;
       vec4 old=texelFetch(previous,hit,0);
-      if(old.a<0.)return;
+      if(old.a<0.||distance(gl_FragCoord.xy/p[3].xy,cursor)<.075)return;
       // Clip history to current local radiance. Large lighting changes,
       // reflections and polished highlights are reactive.
       vec3 lo=color.rgb,hi=lo;
       for(int i=0;i<4;i++){
         ivec2 delta=i==0?ivec2(1,0):i==1?ivec2(-1,0):i==2?ivec2(0,1):ivec2(0,-1);
         ivec2 q=clamp(pos+delta,ivec2(0),ivec2(p[3].xy)-1);
+        vec4 neighbor=texelFetch(guide,q,0);
+        if(abs(normalDepth.w-neighbor.w)>.018*abs(normalDepth.w)||dot(neighbor.xyz,normalDepth.xyz)<.93)continue;
         vec3 c=texelFetch(fresh,q,0).rgb;
         lo=min(lo,c);hi=max(hi,c);
       }
@@ -216,7 +222,7 @@ function realtimeGL(gl,canvas,trace){
     if(cache){
       gl.viewport(0,0,w,h)
       gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.ALWAYS)
-      seed(front.textures,matrix,settings,offsets)
+      seed(front.textures,matrix,settings,offsets,o.cursor)
     }
     active={target,cache,temporal,matrix,settings,offsets,scene:{...s,shift:jitter}}
   }
@@ -241,7 +247,7 @@ function realtimeGL(gl,canvas,trace){
       if(last&&temporal){
         back.use(s.w,s.h)
         gl.viewport(0,0,s.w,s.h)
-        resolve([...front.textures,...scratch.textures],matrix,settings,offsets)
+        resolve([...front.textures,...scratch.textures],matrix,settings,offsets,scene.stream.cursor)
       }
     }finally{
       gl.disable(gl.DEPTH_TEST)

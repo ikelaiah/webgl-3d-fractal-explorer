@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Forma — 3D Fractal Explorer</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=panel1">
+<link rel="stylesheet" href="style.css?v=030">
 <header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
 <button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
 </div><nav>
@@ -140,7 +140,14 @@
 <label class="line">Engine<select id="device"><option>Auto</option><option>WebGPU</option><option>WebGL 2</option><option>CPU</option></select></label>
 <p class="note" id="devicePolicy"></p>
 <p class="note" id="deviceNote"></p>
+<details class="adjust" id="benchmark"><summary>Studio benchmark</summary>
+<p class="note">Compare engines on a 256 × 144 Mandelbulb orbit, zoom and four-pass still. Run each engine separately while the tab is visible.</p>
+<canvas id="testView" width="256" height="144" hidden></canvas>
+<button class="action" id="runTest">Test selected engine</button>
+<div class="note" id="testStatus" role="status"></div><div class="note" id="scores"></div>
+</details>
 <div id="cadence" hidden>
+<label class="line">Profile<select id="profile"><option>Battery saver</option><option selected>Balanced</option><option>Performance</option><option>Quality</option><option>Native</option><option>Custom</option></select></label>
 <label class="line">Target FPS<select id="targetFPS"><option>30</option><option>45</option><option selected>60</option><option>90</option><option>120</option></select></label>
 <label class="line">Navigation<select id="navigationMode"><option>Adaptive</option><option>Native</option></select></label>
 <p class="note" id="cadenceNote"></p>
@@ -156,6 +163,8 @@
 <details class="adjust" open><summary>Adaptive sampling</summary>
 <label class="line">Stop converged pixels<input id="adaptive" type="checkbox" checked></label>
 <div id="noise"></div></details>
+<label class="line">GPU accumulation<input type="checkbox" id="gpuAccumulation"></label>
+<p class="note">Keep large WebGL 2 renders on the GPU between passes. Turn off to reduce graphics memory use.</p>
 <details class="adjust" open><summary>Denoiser</summary><div id="filter"></div>
 <button class="action" id="beforeAfter">Compare raw and filtered</button></details>
 <button class="action" id="drawRegion">Select render region</button>
@@ -179,6 +188,6 @@
 <div id="split"><img id="after" alt="After"><img id="before" alt="Before"><i></i></div>
 <input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
 </dialog>
-<script src="formats.js"></script><script src="sampling.js?v=studiofast1"></script><script src="cadence.js?v=winAuto1"></script><script src="realtime.js?v=winAuto1"></script><script src="lab.js?v=winAuto1"></script><script src="library.js?v=pace1"></script>
-<script src="studio.js?v=studiofast1"></script><script src="controls.js"></script><script src="output.js?v=nav1"></script><script src="render.js?v=nav1"></script><script src="gpu.js?v=winAuto1"></script><script src="motion.js?v=nav1"></script><script src="navigation.js?v=winAuto1"></script><script src="kernel.js?v=gpufix2"></script><script src="accelerate.js?v=winAuto1"></script><script src="presentation.js?v=winAuto1"></script><script src="graphics.js?v=winAuto1"></script><script src="catalog.js?v=mode1"></script><script src="app.js?v=mode1"></script>
+<script src="formats.js?v=030"></script><script src="sampling.js?v=030"></script><script src="cadence.js?v=030"></script><script src="realtime.js?v=030"></script><script src="lab.js?v=030"></script><script src="library.js?v=030"></script>
+<script src="studio.js?v=030"></script><script src="controls.js?v=030"></script><script src="output.js?v=030"></script><script src="render.js?v=030"></script><script src="progressive.js?v=030"></script><script src="gpu.js?v=030"></script><script src="motion.js?v=030"></script><script src="navigation.js?v=030"></script><script src="kernel.js?v=030"></script><script src="accelerate.js?v=030"></script><script src="presentation.js?v=030"></script><script src="graphics.js?v=030"></script><script src="catalog.js?v=030"></script><script src="benchmark.js?v=030"></script><script src="photography.js?v=030"></script><script src="app.js?v=030"></script>
 </html>

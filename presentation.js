@@ -11,7 +11,7 @@ function previewTransform(s,to){
   const white=((s.temperature??6500)-6500)/4000
   return new Float32Array([
     ...axis(s.right),...axis(s.up),...axis(s.forward),
-    s.w,s.h,s.scale,s.lift,to.scale,to.lift,warp?1:0,s.filmic===false?0:1,
+    s.w,s.h,s.scale,s.lift,to.scale,to.lift,warp?1:0,s.agx?2:s.filmic===false?0:1,
     2**(.57*white),2**(-.1*Math.abs(white)),2**(-.64*white),2**(s.exposure??0),
     s.contrast??1,s.vignette||0,s.shift?.[0]||0,-(s.shift?.[1]||0)])
 }
@@ -35,6 +35,7 @@ function glPresentation(gl,canvas,textures){
     uniform highp sampler2D rgb,depths;
     uniform vec4 p[7];
     out vec4 color;
+    ${agxGL()}
     vec2 sourcePixel(vec2 pixel){
       if(p[4].z==0.)return pixel;
       vec2 size=p[3].xy;
@@ -59,9 +60,27 @@ function glPresentation(gl,canvas,textures){
     }
     void main(){
       vec2 pixel=vec2(gl_FragCoord.x,p[3].y-gl_FragCoord.y);
-      vec3 radiance=texelFetch(rgb,ivec2(sourcePixel(pixel)),0).rgb;
+      vec2 q=sourcePixel(pixel);
+      vec3 radiance=texelFetch(rgb,ivec2(q),0).rgb;
+      if(any(notEqual(q,pixel))){
+        // Interpolate subpixel motion only within a continuous surface.
+        vec4 g=texelFetch(depths,ivec2(q),0);
+        vec2 f=fract(q-.5);
+        vec3 total=vec3(0.);float weight=0.;
+        for(int i=0;i<4;i++){
+          ivec2 d=ivec2(i%2,i/2);
+          ivec2 at=clamp(ivec2(floor(q-.5))+d,ivec2(0),ivec2(p[3].xy)-1);
+          vec4 h=texelFetch(depths,at,0);
+          if(abs(g.w-h.w)>.012*abs(g.w)||dot(g.xyz,h.xyz)<.94)continue;
+          vec2 w=mix(1.-f,f,vec2(d));
+          total+=texelFetch(rgb,at,0).rgb*w.x*w.y;
+          weight+=w.x*w.y;
+        }
+        if(weight>.01)radiance=mix(radiance,total/weight,.78);
+      }
       vec2 uv=pixel/p[3].xy-.5;
       vec3 x=max(vec3(0),radiance*p[5].xyz*p[5].w*(1.-p[6].y*min(1.,2.2*dot(uv,uv))));
+      if(p[4].w==2.){color=vec4((agxDisplay(x)-.5)*p[6].x+.5,1.);return;}
       if(p[4].w>0.)x=x*(2.51*x+.03)/(x*(2.43*x+.59)+.14);
       color=vec4((pow(x,vec3(1./2.2))-.5)*p[6].x+.5,1.);
     }`)

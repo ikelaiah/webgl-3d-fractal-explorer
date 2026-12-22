@@ -55,6 +55,13 @@ function createLibrary(){
       if(el.type==='checkbox'?typeof value!=='boolean':el.type==='select-one'?![...el.options].some(o=>o.value===value):
         el.type==='color'?!/^#[a-f0-9]{6}$/i.test(value):!Number.isFinite(+value))throw Error('Invalid '+key)
     }
+    // Older snapshots predate photographic controls. Restore their
+    // original defaults instead of leaking settings from the current set.
+    if(type!=='Materials'&&!Object.hasOwn(values,'placement'))photo.resetLights()
+    if(full&&!Object.hasOwn(values,'blades')){
+      photo.resetCamera()
+      $('#transport').selectedIndex=0
+    }
     if(full){
       spin.checked=false;setAuto(false);lab.clear()
       previousLook=null;choose(rec.kind)
@@ -79,7 +86,8 @@ function createLibrary(){
     }
     previousTwist=+twist.value
     showBackground();editor.updateSet();editor.showSettings();lab.show()
-    $('#mapMessage').textContent=$('#map').value?'HDR lighting active · CPU rendering':''
+    photo.sync()
+    $('#mapMessage').textContent=$('#map').value?'HDR lighting active':''
     if(type==='Lighting')setStudio(true)
     dialog.close();request()
   }

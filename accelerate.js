@@ -142,21 +142,21 @@ function hardwareScheduler(){
   function supports(s){
     const mode=s.engineMode
     return !(driverBlocked||!s.studio||!policy.allows(mode)||s.magnification>=800||s.distance<.005||s.pedestal!=='None'||s.floorMaterial!=='Seamless'||
-      s.hdrId||s.layer||s.imperfection||s.anisotropy||s.properties[3]>.01||s.fog||s.film||s.reflectPower!==1)
+      s.photoGL&&mode==='WebGPU'||s.placement==='Wall mounted'||s.layer||s.imperfection||s.anisotropy||s.properties[3]>.01||s.fog||s.film)
   }
   async function choose(s){
     if(!supports(s))return null
     const mode=policy.windows?policy.resolve(s.engineMode):s.engineMode
     if(policy.windows){
-      if(!isolated||isolated.closed||isolated.mode!==mode||isolated.kind!==s.kind||(mode!=='WebGPU'&&isolated.variant!==s.variant)){
+      if(!isolated||isolated.closed||isolated.mode!==mode||!!isolated.photo!==!!s.photoGL||isolated.kind!==s.kind||(mode!=='WebGPU'&&isolated.variant!==s.variant)){
         release(true)
-        try{isolated=takeGraphics(mode,s.kind,s.variant)}
+        try{isolated=takeGraphics(mode,s.kind,s.variant,s.photoGL)}
         catch(e){gpuNotice(e.message+' · Using CPU');return null}
       }
       const worker=isolated
-      return {name:mode,sample:worker.sample,strip:worker.strip,get device(){return worker.device},pace:worker}
+      return {name:mode,batch:mode==='WebGL 2'?worker.strip:null,sample:worker.sample,strip:worker.strip,get device(){return worker.device},pace:worker}
     }
-    if(mode!=='WebGL 2'&&navigator.gpu&&!(mode==='Auto'&&gpu?.software)){
+    if(!s.photoGL&&mode!=='WebGL 2'&&navigator.gpu&&!(mode==='Auto'&&gpu?.software)){
       // A camera change can race compilation. Discard stale pipelines and
       // never submit a scene to a distance field for a different shape.
       if(computeKind!==s.kind){
@@ -183,7 +183,7 @@ function hardwareScheduler(){
       else await attempt
       if(compute&&computeKind===s.kind)return {name:'WebGPU',...compute}
     }
-    if(!brokenGL&&gpu?.sample&&(mode==='WebGL 2'||!gpu.software))return {name:'WebGL 2',sample:gpu.sample,device:gpu.device}
+    if(!brokenGL&&gpu?.sample&&(mode==='WebGL 2'||!gpu.software))return {name:'WebGL 2',batch:gpu.batch,sample:gpu.sample,device:gpu.device}
     return null
   }
   async function run(state,s,from,to,mask,alive,update,tile){
@@ -209,7 +209,10 @@ function hardwareScheduler(){
       const region=mask?.subarray(offset,next)
       if(!region||region.includes(1)){
         const t=performance.now()
-        if(resident){
+        if(s.batchGL){
+          const result=await backend.batch(frame,y,rows)
+          if(result.unsupported||y+rows===to)return result
+        }else if(resident){
           const result=await backend.strip(frame,y,rows)
           stats=result.stats
           if(result.unsupported){

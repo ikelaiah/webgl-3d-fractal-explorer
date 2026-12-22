@@ -60,6 +60,18 @@ function* developSteps(s,buffer,count,bits){
     }
     table=developSteps.gamma.values
   }
+  // AgX base contrast in the inset working space. Return display-linear
+  // RGB so the shared encoder applies gamma and contrast only once.
+  function agx(r,g,b){
+    function curve(x){
+      const t=Math.min(1,Math.max(0,(Math.log2(Math.max(1e-8,x))+12.47393)/16.5))
+      return (((((15.5*t-40.14)*t+31.96)*t-6.868)*t+.4298)*t+.1191)*t-.00232
+    }
+    const x=curve(.84248*r+.07843*g+.07922*b)
+    const y=curve(.04233*r+.87847*g+.07917*b)
+    const z=curve(.04238*r+.07843*g+.87914*b)
+    return [1.19688*x-.09802*y-.09903*z,-.0529*x+1.1519*y-.09896*z,-.05297*x-.09804*y+1.15107*z]
+  }
   const white=(temperature-6500)/4000
   const power=2**exposure
   const gains=[power*2**(.57*white),power*2**(-.1*Math.abs(white)),power*2**(-.64*white)]
@@ -100,7 +112,30 @@ function* developSteps(s,buffer,count,bits){
     if(!alpha)continue
     const i=j/4,u=((s.left||0)+i%w+.5)/(s.frameWidth||w)-.5,v=((s.top||0)+(s.bandStart||0)+Math.floor(i/w)+.5)/(s.frameHeight||h)-.5
     const falloff=1-vignette*Math.min(1,2.2*(u*u+v*v))
+    let mapped,noise=0
+    if(s.agx||!s.preview&&(s.grain||s.fringe)){
+      const px=i%w,py=Math.floor(i/w)
+      const row=py+(s.bandStart||0)+(s.top||0)
+      let hash=Math.imul(row+1,2246822519)^Math.imul(px+1+(s.left||0),2654435761)
+      hash=Math.imul(hash^(hash>>>16),0x7feb352d)
+      noise=(s.preview?0:s.grain||0)*.06*(hash/2147483648)
+      const rgb=[]
+      for(let c=0;c<3;c++){
+        const offset=(s.preview?0:s.fringe||0)*(c-1)*6*(u*u+v*v)
+        const x=Math.min(w-1,Math.max(0,px+Math.round(u*offset)))
+        const y=Math.min(buffer.length/(4*w)-1,Math.max(0,py+Math.round(v*offset)))
+        const k=4*(x+w*y)
+        rgb.push(((buffer[k+3]?buffer[k+c]/buffer[k+3]:buffer[j+c]/alpha)+(blur?blur[3*i+c]*bloom:0))*gains[c]*falloff)
+      }
+      mapped=s.agx?agx(...rgb).map(x=>Math.max(0,x)**2.2):rgb
+    }
     for(let c=0;c<3;c++){
+      if(mapped){
+        const x=mapped[c]
+        const y=s.agx||s.filmic===false?x:x*(2.51*x+.03)/(x*(2.43*x+.59)+.14)
+        out[j+c]=Math.max(0,Math.min(limit,encode(y)+limit*noise))
+        continue
+      }
       const value=buffer[j+c]/alpha+(blur?blur[3*i+c]*bloom:0)
       const x=Math.max(0,value*gains[c]*falloff)
       // Narkowicz fit of the ACES filmic curve, followed by display gamma.
@@ -225,11 +260,14 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
   // offset inside each stratum avoids coherent shadow bands on large floors.
   const strata=[[-.375,.125],[.125,.375],[.375,-.125],[-.125,-.375]]
   const cycle=Math.floor(pass/4)
+  const physical=progressive&&s.transport==='Physical'
+  const brushed=s.anisotropy||physical&&['gold','anodised','satin','carbon','aluminium'].includes(id)
   const emitters=sources.map((src,i)=>{
     const [x,y]=strata[(pass+i)%4]
     const u=frac(.5+x+cycle*.754877666)-.5,v=frac(.5+y+cycle*.569840291)-.5
     const axes=basis(norm(src)),size=s.sizes?.[i]??[1.3,1.7,.85][i]
-    return {src,color:colors[i],axes,size,u,v}
+    const card=s.cards?.[i]
+    return {src,color:colors[i],axes,size,u,v,card}
   })
   function noise(x,y,z){
     const i=Math.floor(x),j=Math.floor(y),k=Math.floor(z)
@@ -245,12 +283,14 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
   }
   function pattern(type,x,y,z,e){
     const grain=frac(sin(x*387.7+y*233.1+z*435.8)*43758.54)-.5
-    if(type==='marble'||type==='jade'||type==='amber'){
+    if(type==='marble'||type==='jade'||type==='amber'||type==='nero'||type==='quartz'||type==='opal'){
       const warp=1.5*noise(x*2,y*2,z*2)+.43*noise(6*x,6*y,6*z)+.14*noise(22*x,22*y,22*z)+.042*noise(x*78,y*78,z*78)
       const band=abs(sin(4*x+2.8*y+z*1.6+warp*6))
+      if(type==='nero')return 17*exp(-band*36)+.4*(warp-1)
       return type==='marble'?- .57*exp(-band*18)-.25*exp(-band*4)+.08*grain:.52*(warp-1)-.18*exp(-band*3)
     }
-    if(type==='stone'){
+    if(type==='brass')return .72*(noise(x*9,y*9,z*9)-.5)+.23*grain
+    if(type==='stone'||type==='sandstone'){
       const strata=noise(4*x,38*y+sin(z*5),5*z)
       return .49*(strata-.54)+.17*grain-(noise(89*x,152*y,89*z)>.78?.65:0)
     }
@@ -259,8 +299,8 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       const weft=(Math.floor(a)+Math.floor(b))&1
       return ((weft?.48:-.43)+.24*sin((weft?a:b)*19)) / (1+e*40)
     }
-    if(type==='gold'||type==='aluminium'||type==='titanium')return (.24*sin(897*y+7*sin(5*x+z))+.19*grain)/(1+110*e)
-    if(type==='concrete'||type==='clay')return .4*grain+.28*(noise(x*15,y*15,z*15)-.5)-(grain>.47?.4:0)
+    if(type==='gold'||type==='aluminium'||type==='titanium'||type==='anodised'||type==='oxide')return (.24*sin(897*y+7*sin(5*x+z))+.19*grain)/(1+110*e)
+    if(type==='concrete'||type==='clay'||type==='glaze')return .4*grain+.28*(noise(x*15,y*15,z*15)-.5)-(grain>.47?.4:0)
     return .35*grain
   }
   // Finite cylindrical plinth. Test the caps and the two side roots before marching the fractal.
@@ -284,10 +324,16 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
   // GGX microfacet distribution, Schlick Fresnel and Smith masking.
   function direct(p,n,d,e,albedo,f0,r,baseWeight,clear,sss,thickness,ground,secondary=false){
     const out=[0,0,0],nv=max(.001,-dot(n,d)),start=add(p,n,e*2)
-    for(const {src,color,axes,size,u,v} of emitters){
+    for(const {src,color,axes,size,u,v,card} of emitters){
       if(!src[3])continue
       let pos=src
-      if(progressive&&size){
+      if(card){
+        if(card.type===5)pos=add(p,card.axis,8)
+        else if(progressive&&card.type<=2){
+          const [a,b]=card.type===1?disk().map(x=>x*.5):[((pass&1)+random())*.5-.5,(((pass>>1)&1)+random())*.5-.5]
+          pos=add(add(src,card.u,a),card.v,b)
+        }
+      }else if(progressive&&size){
         const a=frac(u+.5+(random()-.5)*.21)-.5
         const b=frac(v+.5+(random()-.5)*.21)-.5
         pos=add(add(src,axes[0],a*size),axes[1],b*size*.72)
@@ -295,9 +341,18 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       const delta=add(pos,p,-1),r2=max(.04,dot(delta,delta)),range=sqrt(r2),l=norm(delta)
       const nl=dot(n,l),lambert=max(0,(nl+.42*sss)/(1+.42*sss))
       if(!lambert&&!sss)continue
-      const visible=lambert>0&&plinth(start,l,range)===range?visibility(start[0],start[1],start[2],l[0],l[1],l[2],range,e,progressive&&s.softness===0):0
+      const visible=lambert>0&&plinth(start,l,range)===range?visibility(start[0],start[1],start[2],l[0],l[1],l[2],range,e,card?progressive||card.type>=3:progressive&&s.softness===0):0
       if(s.layer==='Shadow'&&!secondary)shadowLayer=max(shadowLayer,(1-visible)*lambert)
-      const flux=src[3]/r2
+      let flux=src[3]/r2
+      if(card){
+        const facing=dot(card.axis,l)
+        if(card.type===5)flux=src[3]/16
+        else{
+          flux*=Math.pow(r2/16,1-card.falloff*.5)
+          if(card.type<3)flux*=max(0,facing)
+          if(card.type===3)flux*=clamp((facing-card.cone)*8/(1-card.cone))
+        }
+      }
       const wrap=sss*exp(-thickness*4)*(.16+.84*max(0,-nl))*.48
       const diffuse=baseWeight*(lambert*visible+wrap)/PI
       let spec=0,f=0,coatSpec=0
@@ -305,10 +360,10 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
         const half=norm(add(l,d,-1))
         const nh=clamp(dot(n,half)),vh=clamp(dot(l,half))
         f=(1-vh)**5
-        const a2=max(.00004,r**4+(progressive?.025:.05)*size*size/r2)
+        const a2=max(.00004,r**4+(card&&(progressive||card.type>=3)?0:progressive?.025:.05)*size*size/r2)
         let den=nh*nh*(a2-1)+1
-        if(s.anisotropy){
-          const [u,v]=basis(n),stretch=1+4*s.anisotropy
+        if(brushed){
+          const [u,v]=basis(n),stretch=1+4*(s.anisotropy||.22)
           den=a2*nh*nh+(dot(u,half)/stretch)**2+(dot(v,half)*stretch)**2
         }
         const k=(r+1)**2/8
@@ -368,6 +423,10 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       }
       return rgb.map((v,c)=>v*exp(-(s.absorption||0)*length*(1.06-finish.tint[c])))
     }
+    if(split&&physical){
+      // Cauchy dispersion relative to the green channel at 550 nm.
+      return [650,550,450].map((w,c)=>transport(max(1,ior+split*.16*((550/w)**2-1)))[c])
+    }
     if(split)return [-1,0,1].map((k,c)=>transport(max(1,ior+k*split*.075))[c])
     return transport(ior)
   }
@@ -408,30 +467,44 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
   // term. Avoid building several temporary vectors per light per pixel.
   function floorLight(x,y,z,base){
     const out=[0,0,0],e=.0006
-    for(const {src,color} of emitters){
-      const dy=src[1]-y
-      if(!src[3]||dy<=0)continue
-      const dx=src[0]-x,dz=src[2]-z
+    for(const light of emitters){
+      const {src,color}=light
+      if(!src[3])continue
+      let pos=src
+      if(progressive&&light.size){
+        const {u,v,size,axes}=light
+        const a=frac(u+.5+(random()-.5)*.21)-.5
+        const b=frac(v+.5+(random()-.5)*.21)-.5
+        pos=add(add(src,axes[0],a*size),axes[1],b*size*.72)
+      }
+      const dy=pos[1]-y
+      if(dy<=0)continue
+      const dx=pos[0]-x,dz=pos[2]-z
       const squared=dx*dx+dy*dy+dz*dz,r2=max(.04,squared)
       const inv=1/max(1e-12,sqrt(squared)),nl=dy*inv
-      const vis=visibility(x,y+2*e,z,dx*inv,nl,dz*inv,sqrt(r2),e)
+      const vis=visibility(x,y+2*e,z,dx*inv,nl,dz*inv,sqrt(r2),e,progressive&&s.softness===0)
       const diffuse=nl*vis/PI,flux=src[3]/r2
       for(let c=0;c<3;c++)out[c]+=color[c]*flux*(base[c]*diffuse)
     }
     return out
   }
-  const simpleFloor=!progressive&&!pedestal&&transmission<=.1&&s.layer!=='Shadow'
+  const wall=s.placement==='Wall mounted'
+  const simpleFloor=!wall&&!s.cards&&!pedestal&&transmission<=.1&&s.layer!=='Shadow'
   function groundColor(p,d,isCap,depth){
-    const x=p[0],z=p[2],rho=sqrt(x*x+z*z)
+    const x=p[0],z=wall?p[1]:p[2],rho=sqrt(x*x+z*z)
     const side=isCap&&abs(p[1]-cap)>.00001
-    const n=side?[x/radius,0,z/radius]:[0,1,0]
+    const n=wall?[0,0,1]:side?[x/radius,0,z/radius]:[0,1,0]
     if(!depth)primaryNormal=n
     const type=isCap?s.pedestal:s.floorMaterial
     const base=grounds[type]||skyB
     const factor=type==='White stone'?1+.6*pattern('marble',x,p[1],z,.001):
       type==='Concrete'?1+.65*pattern('concrete',x,p[1],z,.001):1
     const lit=simpleFloor?floorLight(x,p[1],z,base):direct(p,n,d,.0006,base,[0,0,0],.8,1,0,0,0,true,depth)
-    const shadow=1-.38*exp(-rho*rho*.94/max(.1,-p[1]-1.22))
+    let shadow=1-.38*exp(-rho*rho*.94/max(.1,-p[1]-1.22))
+    if(s.contactY!=null&&rho<2.4){
+      const gap=max(0,field(...p))
+      shadow=(1-.66*exp(-gap*19))*(1-.18*exp(-gap*3))
+    }
     const contact=pedestal&&!isCap?1-.54*exp(-max(0,rho-radius)*13):1
     const bg=sky(d),fade=isCap?1:clamp((8-rho)/5)
     const weight=fade*fade*(3-2*fade)
@@ -450,7 +523,11 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     const amount=weight*(polish+(1-polish)*reflection)
     if(depth===0&&s.layer==='Shadow')shadowLayer=clamp(1-contact*shadow*(1-shadowLayer))
     if(amount>0&&depth===0){
-      const reflected=add(d,n,-2*dot(n,d))
+      let reflected=add(d,n,-2*dot(n,d))
+      if(s.floorRough&&progressive){
+        const [u,v]=basis(n),[a,b]=disk(),spread=s.floorRough**2
+        reflected=norm(add(add(reflected,u,a*spread),v,b*spread))
+      }
       // Seamless floors reflect the subject. Only mirror floors show the
       // light cards themselves, which otherwise swamp the contact shadow.
       const color=radiance(add(p,n,.001),reflected,1,type!=='Mirror')
@@ -460,6 +537,35 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       }
     }
     return result
+  }
+  function scatterBounce(n,d,r,depth,facing,origin,albedo,f0,baseWeight,result,spec,indirect){
+      // One continuation sampled from the mixture. Dividing by the full
+      // mixture PDF gives the balance heuristic for the two BRDF lobes.
+      const probability=max(.1,min(.92,.16+.7*metal+.1*coat))
+      const survive=depth<2?1:min(.9,max(.2,Math.max(...albedo,...f0)))
+      if(random()<survive){
+        const [u,v]=basis(n),phi=random()*2*PI,x=random(),a2=max(.00004,r**4)
+        const glossy=random()<probability
+        const h=glossy?sqrt((1-x)/(1+(a2-1)*x)):sqrt(1-x)
+        const lateral=sqrt(max(0,1-h*h))
+        const sample=add(add(n.map(k=>k*h),u,lateral*cos(phi)),v,lateral*sin(phi))
+        const l=glossy?add(d,sample,-2*dot(d,sample)):sample
+        const nl=dot(n,l)
+        if(nl>0){
+          const half=norm(add(l,d,-1)),nh=clamp(dot(n,half)),vh=max(.0001,dot(l,half))
+          const D=a2/(PI*(1+(a2-1)*nh*nh)**2)
+          const pdf=(1-probability)*nl/PI+probability*D*nh/(4*vh)
+          const k=(1+r)**2/8,G=nl/(4*(facing*(1-k)+k)*(nl*(1-k)+k))
+          const incoming=radiance(origin,l,depth+1,true)
+          if(incoming)for(let c=0;c<3;c++){
+            // The sampled surface replaces the environment on this path.
+            spec[c]=indirect[c]=0
+            const F=f0[c]+(1-f0[c])*(1-vh)**5
+            const weight=(baseWeight*albedo[c]*(1-F)*nl/PI+F*D*G)/(pdf*survive)
+            result[c]+=min(12,weight*incoming[c])
+          }
+        }
+      }
   }
   function shade(hit,d,depth){
     const [x,y,z,eps,q]=hit,p=[x,y,z],e=eps*1.6
@@ -481,11 +587,15 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     }
     const facing=clamp(-dot(n,d))
     if(!depth)primaryNormal=n
-    const grain=texture?texture*pattern(id,x,y,z,e):0
+    let grain=texture?texture*pattern(id,x,y,z,e):0
+    if(physical&&id==='marble'){
+      const vein=sin(12*x+4*y-2*z+3*noise(9*x,9*y,9*z))
+      grain-=texture*.21*exp(-abs(vein)*36)
+    }
     const r=max(.035,min(1,rough+grain*.23+abs(defect)*.42))
     let ao=0
     for(let i=1;i<=5;i++){
-      const step=e*2.8**i
+      const step=e*2.8**i*(s.aoRadius??1)
       ao+=clamp(1-field(x+step*n[0],y+step*n[1],z+step*n[2])/step)
     }
     const ambient=max(.08,1-ao*.19*occlusion)
@@ -496,10 +606,11 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     for(let c=0;c<3;c++){
       const tint=(palette[k][c]*(1-f+k)+palette[k+1][c]*(f-k))/255
       let pigment=finish.tint[c]*tint*tint
-      if(id==='pearl'||id==='holo'){
-        const a=id==='pearl'?.28:.85
+      if(id==='pearl'||id==='holo'||id==='opal'||id==='oxide'){
+        const a=id==='pearl'?.28:id==='opal'?.46:.85
         pigment*=1-a*.67+a*cos((id==='holo'?21:10)*facing+2.0944*c+1.7*n[1]+grain)
       }
+      if(physical&&(id==='pearl'||id==='holo'))pigment*=.88+.12*cos(32*facing+4*grain+c*2.0944)
       if(s.film)pigment*=1+s.film*(.62*cos(22*facing+2.0944*c+grain*3)-.25)
       albedo[c]=clamp(pigment*(1+grain-.53*defect))
       f0[c]=clamp(dielectric*(1-metal)+metal*specular*albedo[c])
@@ -515,7 +626,19 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     let spec=environment(reflected,r)
     const origin=add(p,n,e*3)
     const continuation=depth<2?0:random()
-    if(depth<maxBounce&&continuation<(transmission>.5?.2:.5)&&dot(n,reflected)>0&&(metal>.15||r<.35||coat>.2)){
+    if(s.cards)for(const {card,src,color} of emitters){
+      if(card.type>2||!src[3])continue
+      const c=dot(card.axis,reflected)
+      if(c<=0)continue
+      const t=dot(add(src,p,-1),card.axis)/c
+      if(t<=0)continue
+      const q=add(add(p,src,-1),reflected,t)
+      const a=dot(q,card.u)/max(.001,dot(card.u,card.u)),b=dot(q,card.v)/max(.001,dot(card.v,card.v))
+      const edge=card.type===1?sqrt(a*a+b*b):max(abs(a),abs(b))
+      const g=clamp(.5+(.5-edge)/(.015+r*r*t))*src[3]/(8+32*r*r)
+      for(let i=0;i<3;i++)spec[i]+=color[i]*g
+    }
+    if(!physical&&depth<maxBounce&&continuation<(transmission>.5?.2:.5)&&dot(n,reflected)>0&&(metal>.15||r<.35||coat>.2)){
       let bounce=reflected
       if(progressive){
         const [u,v]=basis(reflected),[a,b]=disk()
@@ -528,27 +651,31 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     const through=transmission?transmit(p,n,d,e,depth>=2&&continuation<.5?maxBounce:depth):null
     const indirect=s.hdr&&progressive&&baseWeight>0?irradiance(p,n,e):env.ambient.map(l=>l*envPower*(.72+.33*n[1])*ambient)
     // Cosine-weighted hemisphere sampling cancels the Lambertian PDF.
-    if(depth<maxBounce&&(depth<2||continuation>=.5)&&baseWeight>.12){
+    if(!physical&&depth<maxBounce&&(depth<2||continuation>=.5)&&baseWeight>.12){
       const [u,v]=basis(n),[a,b]=disk()
       const bounce=add(add([a*u[0],a*u[1],a*u[2]],v,b),n,sqrt(max(0,1-a*a-b*b)))
       const incoming=radiance(origin,bounce,depth+1,true)
       if(incoming)for(let c=0;c<3;c++)indirect[c]=.31*indirect[c]+.59*min(3,incoming[c])
     }
+    if(physical&&depth<maxBounce)scatterBounce(n,d,r,depth,facing,origin,albedo,f0,baseWeight,result,spec,indirect)
     if(!depth&&s.layer==='Reflection')reflectionLayer=spec.map((x,c)=>x*fresnel[c])
     const rim=coat*(.04+.96*fr)
+    const glaze=physical?1-rim:1
     for(let c=0;c<3;c++){
       const pigment=albedo[c]
-      const diffuse=baseWeight*pigment*(1-fresnel[c])*indirect[c]
-      const sheen=id==='velvet'?(.1+sqrt(pigment))*(1-facing)**3*.83:0
+      const diffuse=glaze*baseWeight*pigment*(1-fresnel[c])*indirect[c]
+      const sheen=id==='velvet'?(.1+sqrt(pigment))*(1-facing)**(physical?2:3)*.83:
+        physical&&id==='satin'?.14*sqrt(pigment)*(1-facing)**2:0
       result[c]=result[c]*(.6+.4*ambient)+diffuse+sheen+emission*pigment+
-        spec[c]*(fresnel[c]*(1-.48*r)+rim)*(.2+.8*ambient)
+        spec[c]*(glaze*fresnel[c]*(1-.48*r)+rim)*(.2+.8*ambient)
       if(through)result[c]+=through[c]*(1-fresnel[c])*transmission*sqrt(pigment)*(.34+.66*ambient)
     }
     return result
   }
   let primaryDepth,alpha,primaryNormal,reflectionLayer,shadowLayer
   function radiance(o,d,depth,probe=false){
-    const floorT=d[1]<-1e-7?(floor-o[1])/d[1]:1e10
+    const axis=wall?2:1
+    const floorT=d[axis]<-1e-7&&o[axis]>floor?(floor-o[axis])/d[axis]:1e10
     const end=plinth(o,d,floorT)
     const hit=trace(d,false,o,min(8,end))
     if(depth===0){
@@ -559,7 +686,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     if(hit)return shade(hit,d,depth)
     if(end<1e9){
       const point=add(o,d,end)
-      if(end<floorT||point[0]**2+point[2]**2<64)return groundColor(point,d,end<floorT,depth)
+      if(end<floorT||point[0]**2+point[wall?1:2]**2<64)return groundColor(point,d,end<floorT,depth)
     }
     return probe?null:depth?environment(d,rough):sky(d)
   }
@@ -588,7 +715,9 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       let [o,d]=camera(u,v)
       if(s.dof&&!s.preview&&progressive){
         const angle=2.39996323*pass+.15*(random()-.5)
-        const lensRadius=sqrt(frac((pass+1)*.618033989))
+        const sector=PI/(s.blades||1)
+        const shape=s.blades?cos(sector)/cos(angle%(2*sector)-sector):1
+        const lensRadius=shape*sqrt(frac((pass+1)*.618033989))
         const a=lensRadius*cos(angle),b=lensRadius*sin(angle),focus=distance*(s.focus??.83)
         const radius=distance*.025*((s.focal??32)/32)**2/(s.aperture??2.8)
         const target=add(o,d,focus/max(.01,dot(d,forward)))
@@ -633,7 +762,7 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     const [o,d]=camera(u,v)
     return trace(d,true,o)?.slice(0,3)
   }
-  return {linearTile,photons,pick,tile:(start,end,depth)=>develop({...s,bandStart:start},linearTile(start,end,depth))}
+  return {linearTile,photons,pick,trace,tile:(start,end,depth)=>develop({...s,bandStart:start},linearTile(start,end,depth))}
 }
 
 if(typeof module!=='undefined')module.exports={studios,studioRenderer,develop,developViewport}

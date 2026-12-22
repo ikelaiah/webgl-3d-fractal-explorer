@@ -1,7 +1,7 @@
 // Navigation settings are local to this browser. They never enter scene
 // snapshots, final passes, exports, or Windows device selection.
 function cadenceSettings(){
-  const ids=['targetFPS','navigationMode','reproject','temporal','reuseGeometry','predict']
+  const ids=['targetFPS','navigationMode','reproject','temporal','reuseGeometry','predict','profile']
   const controls=ids.map(id=>$('#'+id))
   const read=el=>el.type==='checkbox'?el.checked:el.value
   let revision=0
@@ -15,20 +15,29 @@ function cadenceSettings(){
   function settings(){
     const native=$('#navigationMode').value==='Native'
     const reproject=!native&&$('#reproject').checked
-    return {revision,native,reproject,fps:+$('#targetFPS').value,
+    const profile=$('#profile').value
+    return {revision,native,reproject,profile,fps:native?Infinity:+$('#targetFPS').value,
       temporal:reproject&&$('#temporal').checked,cache:reproject&&$('#reuseGeometry').checked,
       predict:reproject&&$('#predict').checked}
   }
   function show(){
     const options=settings()
     $('#cadence').hidden=!policy.windows||policy.resolve($('#device').value)!=='WebGL 2'
+    $('#targetFPS').disabled=options.native
     $('#reproject').disabled=options.native
-    for(const el of controls.slice(3))el.disabled=!options.reproject
+    for(const el of controls.slice(3,6))el.disabled=!options.reproject
     $('#cadenceNote').textContent=options.native?
       'Each frame uses the full viewport and selected samples. High quality can slow movement.':
       'The target applies to displayed frames. New samples refine motion and the settled image renders at full quality.'
   }
   for(const el of controls)el.onchange=()=>{
+    const profile=$('#profile')
+    if(el===profile&&profile.value!=='Custom'){
+      const mode=profile.value
+      $('#navigationMode').value=mode==='Native'?'Native':'Adaptive'
+      $('#targetFPS').value=mode==='Battery saver'?30:mode==='Performance'?90:60
+      for(const el of controls.slice(2,6))el.checked=true
+    }else if(el!==profile)profile.value='Custom'
     revision++
     try{localStorage.setItem('forma.cadence',JSON.stringify(Object.fromEntries(controls.map(c=>[c.id,read(c)]))))}catch{}
     show();request()
@@ -41,6 +50,7 @@ function cadenceSettings(){
 function frameClock(){
   let deadline=0
   return (now,fps)=>{
+    if(!Number.isFinite(fps))return true
     const period=1000/fps
     if(now+.6<deadline)return false
     deadline=now-deadline>=period?now+period:deadline+period
@@ -124,7 +134,7 @@ function createCadence(){
     const gpu=c.stats?.gpuMs
     const reuse=c.stats?.reuse
     $('#readout').textContent='WebGL 2 · '+size.join(' × ')+
-      '\nDisplayed '+fmt(display)+' · Target '+c.options.fps+
+      '\nDisplayed '+fmt(display)+(c.options.native?' · Native':' · Target '+c.options.fps)+
       '\nFresh renders '+fmt(fresh)+
       (gpu!=null?'\nGPU trace '+gpu.toFixed(1)+' ms':'\nTrace '+Math.round(c.duration)+' ms')+
       (reuse!=null?'\nReused samples ≈ '+Math.round(reuse*100)+'%':'')
@@ -142,10 +152,12 @@ function createCadence(){
       const cost=Math.min(200,Math.max(elapsed,stats.gpuMs||0))
       c.cost=c.cost ? .8*c.cost+.2*cost : cost
       if(++c.count>=8){
-        const budgetMs=Math.max(42,1000/c.options.fps)
+        const target=c.options.profile==='Quality'?50:c.options.profile==='Battery saver'?23:
+          c.options.profile==='Performance'?17:c.options.profile==='Balanced'?42:Math.min(42,2000/c.options.fps)
+        const budgetMs=Math.max(12,target*(c.stats.reuse>.25?.86:1))
         const pixels=stats.width*stats.height/(c.pose.load||1)
         if(c.cost<budgetMs*.76||c.cost>budgetMs*1.35)
-          studioPixels=previewBudget(studioPixels,pixels,c.cost*42/budgetMs)
+          studioPixels=previewBudget(studioPixels,pixels,c.cost*42/budgetMs,c.options.profile==='Quality'?650000:c.options.profile==='Battery saver'?160000:350000)
         c.count=0
       }
     }else shown(c,[c.w,c.h])

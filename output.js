@@ -225,11 +225,39 @@ function createOutput(){
     const offsetX=!s.studio&&s.samples>1?(pass+1)*.754877666%1-.5:0
     const offsetY=!s.studio&&s.samples>1?(pass+1)*.569840291%1-.5:0
     const frame={...s,pass,offsetX,offsetY,linear:s.studio}
+    if(state.batchGL){
+      frame.batchGL=true
+      frame.showPass=!pass||performance.now()-state.displayed>220
+    }
     const update=f=>progress(state,f)
     const tile=(pixels,pos,guides)=>acc.add(pixels,pos,pass,guides)
     if(state.backend){
       lab.hardware.submit(state,frame,from,to,acc.active,()=>live(state),update,tile).then(result=>{
         if(!live(state)||!result)return
+        if(state.batchGL){
+          if(result.unsupported){
+            state.backend.batch=null
+            startBand(state)
+            return
+          }
+          acc.remaining=result.remaining
+          if(result.data){
+            const split=s.w*s.h*4
+            acc.guide=result.data.subarray(split)
+            acc.resolve=()=>result.data.subarray(0,split)
+          }else{
+            state.pass++
+            if(result.preview){
+              if(view.width!==s.w)view.width=s.w
+              if(view.height!==s.h)view.height=s.h
+              ctx.putImageData(new ImageData(result.preview,s.w),0,0)
+              surface.hidden=true
+              state.displayed=performance.now()
+            }
+            sample(state)
+            return
+          }
+        }
         finished(state)
       }).catch(error=>{
         if(!live(state))return
@@ -251,11 +279,16 @@ function createOutput(){
     const {s,top,exporting}=state
     // Halo width includes both bright-pass kernels and the denoiser.
     const r=s.bloom&&!s.layer?Math.max(2,Math.round(s.h*.013)):0
-    const pad=r+Math.ceil(r/2)+(s.denoise?1:0)
+    const pad=r+Math.ceil(r/2)+(s.denoise?1:0)+(s.fringe?2:0)
     state.bottom=exporting?Math.min(top+Math.max(256,2*pad),s.h):s.h
     state.from=Math.max(0,top-pad);state.to=Math.min(s.h,state.bottom+pad)
     state.pass=0
-    state.acc=accumulation(s,(state.to-state.from)*s.w)
+    // Limit VRAM usage on small adapters. Banded exports, crops and
+    // deadline-bound renders retain the interruptible strip accumulator.
+    const limit=navigator.deviceMemory<=4?640000:1600000
+    state.batchGL=!!(state.backend?.batch&&$('#gpuAccumulation').checked&&!exporting&&!s.region&&!s.timeLimit&&s.samples>=8&&s.w*s.h>=65536&&
+      !s.agx&&!s.grain&&!s.fringe&&s.w*s.h<=limit)
+    state.acc=state.batchGL?{remaining:s.w*s.h,check(){}}:accumulation(s,(state.to-state.from)*s.w)
     progress(state,0,true)
     sample(state)
   }
@@ -279,7 +312,7 @@ function createOutput(){
   function startItem(state){runItem(state).catch(e=>fail(state,e))}
   function sequence(scene,mode){
     const option=(label,changes)=>({...scene,label,...changes})
-    if(mode==='Material batch')return checks.filter(c=>c.checked).map(c=>option(c.value,{material:c.value,properties:c.value===scene.material?scene.properties:surfaceDefaults[c.value]}))
+    if(mode==='Material batch')return checks.filter(c=>c.checked).map(c=>option(c.value,{material:c.value,photoGL:scene.photoGL||extendedFinish(c.value),properties:c.value===scene.material?scene.properties:surfaceDefaults[c.value]}))
     if(mode==='Render passes')return ['Beauty','Depth','Normal','Shadow','Reflection'].map(name=>option(name,{layer:name==='Beauty'?'':name}))
     if(mode!=='Turntable APNG')return [scene]
     const n=+$('#frames').value

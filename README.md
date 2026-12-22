@@ -1,6 +1,6 @@
 # Forma · 3D Fractal Explorer
 
-[**Open Forma in your browser**](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) · [**Download the offline ZIP**](https://github.com/ikelaiah/webgl-3d-fractal-explorer/archive/refs/tags/v0.2.1.zip) · [Release notes](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest)
+[**Open Forma in your browser**](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) · [**Download the v0.2.1 offline ZIP**](https://github.com/ikelaiah/webgl-3d-fractal-explorer/archive/refs/tags/v0.2.1.zip) · [Release notes](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest)
 
 Explore 15 fractal families with three variations each. Orbit and zoom in **Normal**, then switch to **Studio** to light the sculpture, adjust its material and render a still or turntable. Rendering runs on your device.
 
@@ -8,7 +8,26 @@ Explore 15 fractal families with three variations each. Orbit and zoom in **Norm
 | --- | --- |
 | ![Mandelbulb with the Verdigris palette on a dark background](examples/normal.png) | ![The same Mandelbulb floating above the shadowed studio floor](examples/studio.png) |
 
-## What changed in v0.2.1
+## Forma v0.3.0
+
+For a first look, select **Studio → Lighting → Scene → Porcelain Gallery**. Choose a progressive quality level to refine the shadows. Orbit or zoom, then let the camera settle. The scene menu combines lighting, placement, environment, material and lens settings while preserving the fractal and render budget.
+
+| Scene | Finish | Setting |
+| --- | --- | --- |
+| Porcelain Gallery | White porcelain | Grounded under a rectangular softbox |
+| Luxury Jewellery | Brushed gold | Warm strip light above a pedestal |
+| Architectural Model | Bone china | Orthographic camera and directional light |
+| Museum Exhibition | Tarnished brass | Spotlight and gallery pedestal |
+| Crystal Showcase | Clear crystal | Cool strip light and reflective floor |
+| Product Photography | Polished silver | Broad softbox in the infinity studio |
+| Industrial Design | Anodised aluminium | Grounded in the industrial loft |
+| Nordic Minimalism | Satin ceramic | Suspended under a disc light |
+| Midnight Chrome | Polished chrome | Strip lights against black |
+| Fine Art Sculpture | Black marble | Golden hour lighting on a pedestal |
+
+**Render → Studio benchmark** compares engines on the same 256 × 144 Mandelbulb. Test one engine at a time with the tab visible and any current render finished. It measures first preview including startup, an orbit and zoom over 3.2 seconds, and a four-sample still. Displayed FPS counts canvas updates. Fresh FPS counts completed traces, which can include reused samples. WebGL 2 can show intermediate camera poses and reports GPU time when the driver provides timer queries. The results stay in the tab.
+
+### Viewing modes
 
 Forma starts in **Normal**. Choosing a fractal now keeps your current viewing mode across all 15 shapes. If you turn on **Studio**, it stays on as you browse the gallery. Saved scenes still restore the mode you saved.
 
@@ -17,7 +36,8 @@ The Apollonian gasket keeps its white porcelain preset in either mode.
 ## Getting started
 
 - **Online** — Open the [live app](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) in a current desktop or mobile browser.
-- **Offline** — On the [v0.2.1 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.1), choose **Source code (zip)** under **Assets**. Extract [`Forma.html`](https://github.com/ikelaiah/webgl-3d-fractal-explorer/blob/v0.2.1/Forma.html) and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
+- **Offline v0.3.0** — From the repository root, run `node tools/standalone.cjs Forma.html` and open the generated file.
+- **Offline v0.2.1** — On the [v0.2.1 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.1), choose **Source code (zip)** under **Assets**. Extract [`Forma.html`](https://github.com/ikelaiah/webgl-3d-fractal-explorer/blob/v0.2.1/Forma.html) and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
 - **From source** — Clone the repository or extract the source ZIP, then open `index.html` from the repository root. Keep the accompanying files and folders together. No package installation, build step or server is required.
 
 For a first Studio render, choose **Shape → Apollonian gasket**. It opens in white porcelain. Click **Studio** or press **S**, drag to orbit, then try **Lighting → Preset → Dramatic**. Leave quality on **Interactive** while composing, switch to **Photo** to refine, and use **Save image** to export.
@@ -64,6 +84,12 @@ Selecting a lighting preset resets the set and softbox sizes. Choose the preset 
 
 ![Apollonian fractal in Studio mode with the Solar flare palette](examples/apollonian.png)
 
+### Photographic lighting and placement
+
+Under **Light positions & size**, drag on the pad to position the selected light in X and Y, then use Z to adjust depth. Choose Classic, Rectangle, Disc, Strip, Spot, Point or Directional. Softboxes aim at the origin. Width sets the diameter of a disc. Strips compress the height to 15%. Temperature tints the light colour, with zero leaving it unchanged. A falloff exponent of 2 gives inverse-square attenuation. Progressive sampling traces different points on area emitters, so wider sources cast softer shadows. Interactive previews approximate them.
+
+**Shadows & floor** adds occlusion radius, floor roughness and five placements. Floating uses the height slider. Grounded, Pedestal and Suspended estimate the lowest point from a grid of surface probes. Suspended adds an adjustable gap. Wall mounted probes from behind and uses a vertical receiver. The estimate can miss narrow protrusions. The pedestal and wall use CPU rendering.
+
 ### HDR lighting
 
 Under **Lighting → HDR lighting**, choose a photographic panorama or import a local Radiance RGBE `.hdr` file. **Show panorama** replaces the backdrop behind the floor. Leave it off to keep the solid or gradient background while using the photograph for illumination and reflections. **Set & pedestal** controls horizontal rotation and energy. HDR lighting adds elevation, blur, reflection intensity and atmospheric haze. The rim light illuminates the haze.
@@ -95,6 +121,10 @@ The quality selector stays at the top of the Studio controls. Movement starts a 
 | Custom | 1–1024 | 0–12 |
 
 Click the pulse icon beside **Controls** to open **Performance settings** in Normal or **Render settings** in Studio. Choose **CPU workers** from 1 through the number of logical processors the browser reports. **Auto** subtracts two from that count, with a minimum of one worker. For example, an eight-thread machine uses up to six workers. The browser stores the choice locally when storage is available. Opening a scene preserves this machine setting. Studio workload and battery saver can reduce the active count.
+
+In **Camera**, progressive quality levels expose **Light transport**. Classic retains the earlier bounce model. Physical samples cosine-weighted diffuse and GGX specular paths using their combined probability, limits very bright secondary paths and terminates some long paths early. Use more samples for glossy surfaces. Previews keep the fast lighting model.
+
+Open **Camera → Photographic effects** to set a round or polygonal aperture for depth of field, or enable physical exposure. Its reference is ISO 100, ƒ/2.8 and 1/125 s. Shutter speed controls exposure only. AgX replaces the ACES curve when enabled. Film grain and chromatic aberration apply to developed images. **Viewfinder** adds a thirds grid, focus peaking, highlight warnings and a histogram. These guides stay out of exports.
 
 Enable **Live statistics** for the rendering engine, resolution, frame time, navigation FPS and graphics adapter when the browser exposes it. Navigation FPS tracks preview updates and keeps the last reading when motion stops. Windows WebGL 2 has separate motion statistics for displayed frames and fresh renders. Studio also reports samples, bounces and adaptive convergence. Direct WebGL uses the interval until the next animation frame as a timing estimate.
 
@@ -161,15 +191,17 @@ Select **Mandelbox** to use the current palette and finish. The formula repeated
 
 ## Color and material presets
 
-Under **Material**, pair any of 27 finishes with one of ten color palettes or choose **Neutral** for the material’s own color. The finish and palette can be changed independently on every shape in either mode. For example, try **Neutral** with **Brushed gold**, then switch to **Copper** to compare the metals. Select **Classic** to see the original palette shading.
+Under **Material**, pair any of 39 finishes with one of ten color palettes or choose **Neutral** for the material’s own color. The finish and palette can be changed independently on every shape in either mode. For example, try **Neutral** with **Brushed gold**, then switch to **Copper** to compare the metals. Select **Classic** to see the original palette shading.
 
 The first 12 finishes are **Classic**, **White porcelain**, **Polished chrome**, **Brushed gold**, **Obsidian**, **Frosted glass**, **Jade**, **Iridescent pearl**, **Black porcelain**, **Satin ceramic**, **Neon emissive**, and **Copper**.
 
 ![The original finishes on the same gasket under Product photography, using Neutral except for Verdigris on Neon emissive](examples/materials.png)
 
-The additional 15 finishes include Carrara marble, travertine, brushed aluminium, titanium, rose gold, platinum, clear crystal, smoked glass, amber, translucent wax, terracotta, velvet, carbon fibre, holographic metal and matte concrete.
+The next 15 finishes include Carrara marble, travertine, brushed aluminium, titanium, rose gold, platinum, clear crystal, smoked glass, amber, translucent wax, terracotta, velvet, carbon fibre, holographic metal and matte concrete.
 
 ![The additional 15 finishes on the Apollonian gasket](examples/finishes.png)
+
+The 12 finishes added in v0.3.0 are Bone china, Rose quartz, Black marble, Polished silver, Tarnished brass, Anodised aluminium, Opal, Smoked acrylic, Sandstone, Glazed terracotta, Iridescent titanium and Liquid mercury.
 
 In Studio, open **Surface properties** to change roughness, metalness, reflectivity, transparency, refractive index, texture strength, clear coat, emission and subsurface scattering. Each finish remembers its own edits for the session. Double-click a slider to reset one property, or use **Restore finish** to reset the selected material. Normal mode uses simplified shading.
 
@@ -194,7 +226,8 @@ Increase **Base iterations** to add smaller spheres. The packing has a finite de
 
 Studio previews and final renders can use different engines. Outside Windows, WebGL 2 can draw a preview while a WebGPU pipeline compiles. On Windows, WebGPU is available by explicit selection in **Studio → Render → Engine**.
 
-- **GPU support** covers procedural Studio lighting with a seamless floor. HDR panoramas, custom floors, pedestals, surface imperfections, anisotropy, thin film, transmissive glass, haze and diagnostic layers can switch rendering to CPU. GPU and CPU shading can differ.
+- **GPU support** covers procedural Studio lighting with a seamless floor. Auto prefers WebGL 2 for photographic lights, physical transport, AgX and HDR panoramas. WebGL 2 requires floating-point filtering for HDR maps. It caches the reflection mipmaps, diffuse irradiance and importance distribution. Explicit WebGPU selection can fall back to CPU for the extended features. Custom floors, pedestals, walls, surface imperfections, anisotropy, thin film, transmission, haze and diagnostic layers can also switch rendering to CPU. GPU and CPU shading can differ.
+- **GPU accumulation** is opt-in under **Render**. It keeps linear samples and convergence on WebGL 2 for eligible full viewport renders with at least eight samples and 65,536 pixels. The upper bound is 1.6 million pixels, or 640,000 when the browser reports 4 GB of device memory or less. Progress previews use GPU filtering, bloom and tone mapping. Final pixels use the full display transform after asynchronous readback. Time limits, regions, AgX, film grain, chromatic aberration and exports use the strip accumulator. Disable GPU accumulation to save graphics memory or if a driver performs better with strips.
 - **Workload** adjusts CPU concurrency or GPU strip size and pacing. Battery saver caps the workload at 45%. The slider does not measure GPU utilization.
 - **Deep zoom** uses double-precision CPU calculations at 800× and above. Studio can switch earlier when the camera is very close. The zoom control reaches 100,000,000×. Visible detail depends on the formula, iteration count and chosen surface.
 - **Motion** can temporarily soften detail. During perspective navigation the CPU projects recent surface samples from stored ray depths. New samples fill gaps. Adaptive motion previews omit lens sampling and indirect bounces. Pause to refine the view.
@@ -213,6 +246,7 @@ Windows opens with a cached Mandelbulb while a background worker tests hardware 
 
 Open **Studio → Render** with **Auto** or **WebGL 2** selected. These navigation settings apply to compatible WebGL 2 scenes and persist when browser storage is available.
 
+- **Profile** sets motion budgets for Battery saver (30 FPS), Balanced (60), Performance (90), Quality (60 with a larger preview budget) or Native (uncapped). Changing individual controls selects Custom. During cursor-centred zoom the renderer refreshes the pointer area and rejects neighbouring history across depth and normal discontinuities.
 - **Target FPS** sets a display target of 30, 45, 60 (default), 90 or 120 frames per second. Actual rates depend on the display refresh rate, GPU, browser and scene complexity.
 - **Adaptive** updates the camera independently while the worker traces the next preview in strips. It retains the last complete frame, including surface normals and depth. During motion it uses the usual adaptive resolution and simplified preview lighting. It never uses motion history for a settled render or export.
 - **Native** traces each new view at the full Studio viewport size, with the selected sampling, bounces and post-processing. This disables prediction and temporal reuse. Complex scenes can take seconds per frame.

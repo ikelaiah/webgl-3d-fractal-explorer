@@ -238,8 +238,8 @@ function studioSample(extra={}){
   return {...camera(6,true),w:35,h:31,refH:31,material:'marble',palette:neutral,...extra}
 }
 
-test('All 27 finishes have editable optical properties and finite HDR output',()=>{
-  assert.equal(finishes.length,27)
+test('All 39 finishes have editable optical properties and finite HDR output',()=>{
+  assert.equal(finishes.length,39)
   for(const material of finishes){
     const props=renderer.surfaceDefaults[material]
     assert.equal(props.length,9)
@@ -334,4 +334,58 @@ test('A padded bloom band produces the same pixels as a full render',()=>{
   const offset=4*s.w
   const actual=renderer.develop({...s,bandStart:28},full.slice(28*offset,68*offset))
   assert.deepEqual(actual.slice(4*offset,36*offset),expected.slice(32*offset,64*offset))
+})
+
+const photoTools=require('node:vm').runInNewContext(
+  require('node:fs').readFileSync(require.resolve('../photography.js'),'utf8')+
+  '\n;({photographs,emitterCard,kelvin,supportHeight})',{renderer})
+
+test('Ten photographic recipes use real finishes, rooms and camera settings',()=>{
+  const recipes=Object.values(photoTools.photographs)
+  assert.equal(recipes.length,10)
+  for(const [id,,env,,mm] of recipes){
+    assert.ok(renderer.materials[id]&&renderer.studios[env])
+    assert.ok(mm>=24&&mm<=200)
+  }
+  const warm=photoTools.kelvin(3000),cold=photoTools.kelvin(9000)
+  assert.ok(warm[0]>warm[2]&&cold[0]<cold[2])
+})
+
+test('Shaped emitters retain orientation and change the sampled illumination',()=>{
+  const scene={...camera(0,true),w:28,h:28,refH:28,samples:16,pass:2}
+  const dot=(a,b)=>a.reduce((sum,v,i)=>sum+v*b[i],0)
+  const renders=[]
+  for(let type=0;type<6;type++){
+    const cards=[[-2.3,3.6,2.85],[3.65,3.5,-.35],[.4,2.6,-3.5]].map(src=>
+      photoTools.emitterCard(type,src,1.4,2,53,18,2))
+    const {axis,u,v}=cards[0]
+    assert.ok(Math.abs(dot(axis,u))+Math.abs(dot(axis,v))+Math.abs(dot(u,v))<1e-9)
+    const img=renderer({...scene,cards}).linearTile(0,28)
+    assert.ok(img.every(Number.isFinite))
+    for(const previous of renders)assert.notDeepEqual(img,previous)
+    renders.push(img)
+  }
+})
+
+test('Support probes find the bottom and rear of the shape and physical transport is tile-stable',()=>{
+  const s={...camera(0,true),w:32,h:32,refH:32,samples:16,pass:5,bounces:4,
+    transport:'Physical',floorRough:.4,reflection:.25,material:'gold',dof:true,blades:7}
+  for(const wall of [true,false]){
+    s.placement=wall?'Wall mounted':'Grounded'
+    s.contactY=photoTools.supportHeight(s,wall)
+    assert.ok(s.contactY<-.8&&s.contactY>-1.5)
+    const r=renderer(s),frame=r.linearTile(0,32)
+    assert.ok(frame.every(Number.isFinite))
+    assert.deepEqual(frame,Float32Array.from([...r.linearTile(0,13),...r.linearTile(13,32)]))
+    assert.notDeepEqual(frame,renderer({...s,transport:'Classic'}).linearTile(0,32))
+  }
+})
+
+test('AgX, sensor grain and lateral color are deterministic across overlapping export bands',()=>{
+  const s={...camera(1,true),agx:true,grain:.4,fringe:1}
+  const input=renderer(s).linearTile(0,s.h),develop=renderer.develop
+  const full=develop(s,input,1,16),stride=s.w*4
+  const band=develop({...s,bandStart:12},input.slice(12*stride,44*stride),1,16)
+  assert.deepEqual(full.slice(14*stride,42*stride),band.slice(2*stride,30*stride))
+  for(const key of ['agx','grain','fringe'])assert.notDeepEqual(full,develop({...s,[key]:0},input,1,16))
 })

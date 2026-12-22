@@ -50,7 +50,16 @@ function graphicsThread(){
           postMessage({stage:'first strip'})
         }
       }
-      if(s.resident){
+      if(s.batchGL){
+        try{
+          const result=await device.batch(s,from,rows)
+          const data=result.data||result.preview
+          postMessage(result,data?[data.buffer]:[])
+        }catch(error){
+          console.warn('GPU accumulation unavailable',error.message)
+          postMessage({unsupported:true})
+        }
+      }else if(s.resident){
         // Optional presentation resources are independent of the trace
         // pipeline. Unsupported contexts retry the ordinary float path.
         try{
@@ -94,7 +103,7 @@ function graphicsThread(){
 }
 
 // The same worker source works over HTTPS and in the standalone download.
-function graphicsSource(mode,kind,variant){
+function graphicsSource(mode,kind,variant,photo=false){
   const data={mode,materials,surfaceDefaults,studios}
   const functions=[marchRadius,appearance,mandelboxSettings,gasketSpheres,configureShader,graphicsThread]
   if(mode!=='Normal')functions.push(develop,developSteps)
@@ -102,9 +111,9 @@ function graphicsSource(mode,kind,variant){
     Object.assign(data,{source:kernelSource(kind),kernelLayout})
     functions.push(createCompute,previewTransform,computePresentation)
   }else{
-    data.source=shapeShader(kind,mode!=='Normal',variant)
+    data.source=shapeShader(kind,mode!=='Normal',variant,true,photo)
     functions.push(webGLContext,createGPU)
-    if(mode!=='Normal')functions.push(previewTransform,glPresentation,glStripDone,realtimeGL)
+    if(mode!=='Normal')functions.push(previewTransform,glPresentation,glStripDone,realtimeGL,photoUniforms,progressiveGL,agxGL)
   }
   return new Blob(['const {',Object.keys(data).join(','),'}=',JSON.stringify(data),';\n',
     functions.join('\n'),'\ngraphicsThread()'],{type:'text/javascript'})
@@ -112,9 +121,9 @@ function graphicsSource(mode,kind,variant){
 
 // One strip in flight per device. A timeout rejects the pending operation,
 // terminates that context and lets the caller resume the scene on the CPU.
-function graphicsDevice(mode,kind,variant=0){
-  const url=URL.createObjectURL(graphicsSource(mode,kind,variant))
-  let worker,pending,timeout,device,view,viewTimer,ready=false
+function graphicsDevice(mode,kind,variant=0,photo=false){
+  const url=URL.createObjectURL(graphicsSource(mode,kind,variant,photo))
+  let worker,pending,timeout,device,view,viewTimer,ready=false,uploaded
   try{worker=new Worker(url,{name:'Forma '+mode})}
   finally{URL.revokeObjectURL(url)}
   function close(reason='GPU stopped'){
@@ -163,11 +172,13 @@ function graphicsDevice(mode,kind,variant=0){
       if(!worker||pending)throw Error('Graphics worker unavailable')
       pending={resolve,reject}
       timeout=setTimeout(()=>close('GPU timed out during '+(pending.stage||(ready?'rendering':'startup'))),ready?3500:mode==='WebGPU'?12000:7000)
+      if(s.hdrId&&uploaded!==s.hdrId)s={...s,hdr:panoramas.get(s.hdrId)}
+      uploaded=s.hdrId
       try{worker.postMessage({s,from,rows,mask})}
       catch(e){close(e.message)}
     })
   }
-  return {kind,variant,mode,strip,reframe,close,get device(){return device},get pending(){return !!pending||!!view},get ready(){return ready},get closed(){return !worker},
+  return {kind,variant,mode,photo,strip,reframe,close,get device(){return device},get pending(){return !!pending||!!view},get ready(){return ready},get closed(){return !worker},
     async sample(s,from,rows,mask){
       const {pixels,guide}=await strip(s,from,rows,mask)
       return [pixels,guide]
@@ -177,15 +188,15 @@ function graphicsDevice(mode,kind,variant=0){
 // A Windows program belongs to the worker that owns its WebGL context or
 // WebGPU device. Keep at most two idle workers shared between both modes.
 let idleGraphics
-function graphicsKey(mode,kind,variant){
-  return [mode,kind,mode==='WebGPU'?0:variant].join('/')
+function graphicsKey(mode,kind,variant,photo=false){
+  return [mode,kind,mode==='WebGPU'?0:variant,!!photo].join('/')
 }
-function takeGraphics(mode,kind,variant){
-  return idleGraphics?.take(graphicsKey(mode,kind,variant))||graphicsDevice(mode,kind,variant)
+function takeGraphics(mode,kind,variant,photo=false){
+  return idleGraphics?.take(graphicsKey(mode,kind,variant,photo))||graphicsDevice(mode,kind,variant,photo)
 }
 function parkGraphics(d){
   if(!d.ready||d.pending||d.busy||d.closed){d.close();return}
   idleGraphics??=shaderCache(2,worker=>worker.close())
-  idleGraphics.park(graphicsKey(d.mode,d.kind,d.variant),d)
+  idleGraphics.park(graphicsKey(d.mode,d.kind,d.variant,d.photo),d)
 }
 function clearGraphics(){idleGraphics?.clear()}
