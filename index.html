@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Forma — 3D Fractal Explorer</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=050">
+<link rel="stylesheet" href="style.css?v=060">
 <header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
 <button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
 </div><nav>
@@ -43,10 +43,19 @@
 <section id="geometry">
 <details id="gallery" open>
 <summary>Fractal <span id="shapeName"></span></summary>
+<div class="line browse">
+<select id="category" aria-label="Filter fractals"><option value="">All shapes</option><option value="stars">Favourites</option></select>
+<button id="starShape" aria-label="Favourite shape">☆</button>
+<button id="shuffleShape" title="Generate random shape" aria-label="Generate random shape">Shuffle</button>
+</div>
 <div id="shapes" role="group" aria-label="Fractals"></div>
+<div id="savedShapes" hidden></div>
 </details>
-<label class="line variation">Variation<select id="variant"></select></label>
+<div class="line variation"><label for="variant">Variation</label><select id="variant"></select>
+<button id="starVariant" aria-label="Favourite variation">☆</button></div>
+<div id="variations" role="group" aria-label="Variations"></div>
 <div id="ranges"></div>
+<div class="line seed"><label for="shapeSeed">Seed</label><input type="number" required id="shapeSeed" min="0" max="4294967295" value="42"><button id="generateShape">Generate</button></div>
 <label class="line"><i data-icon="rotate"></i>Auto-rotate<input type="checkbox" id="spin"></label>
 </section>
 <section id="surfacePanel" hidden>
@@ -210,6 +219,6 @@
 <div id="split"><img id="after" alt="After"><img id="before" alt="Before"><i></i></div>
 <input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
 </dialog>
-<script src="formats.js?v=050"></script><script src="sampling.js?v=050"></script><script src="cadence.js?v=050"></script><script src="realtime.js?v=050"></script><script src="lab.js?v=050"></script><script src="library.js?v=050"></script>
-<script src="studio.js?v=050"></script><script src="controls.js?v=050"></script><script src="camera.js?v=050"></script><script src="video.js?v=050"></script><script src="output.js?v=050"></script><script src="render.js?v=050"></script><script src="progressive.js?v=050"></script><script src="gpu.js?v=050"></script><script src="motion.js?v=050"></script><script src="navigation.js?v=050"></script><script src="kernel.js?v=050"></script><script src="accelerate.js?v=050"></script><script src="presentation.js?v=050"></script><script src="graphics.js?v=050"></script><script src="catalog.js?v=050"></script><script src="benchmark.js?v=050"></script><script src="photography.js?v=050"></script><script src="app.js?v=050"></script>
+<script src="formats.js?v=060"></script><script src="sampling.js?v=060"></script><script src="cadence.js?v=060"></script><script src="realtime.js?v=060"></script><script src="lab.js?v=060"></script><script src="library.js?v=060"></script>
+<script src="studio.js?v=060"></script><script src="controls.js?v=060"></script><script src="camera.js?v=060"></script><script src="video.js?v=060"></script><script src="output.js?v=060"></script><script src="geometry.js?v=060"></script><script src="render.js?v=060"></script><script src="progressive.js?v=060"></script><script src="gpu.js?v=060"></script><script src="motion.js?v=060"></script><script src="navigation.js?v=060"></script><script src="kernel.js?v=060"></script><script src="accelerate.js?v=060"></script><script src="presentation.js?v=060"></script><script src="graphics.js?v=060"></script><script src="catalog.js?v=060"></script><script src="benchmark.js?v=060"></script><script src="photography.js?v=060"></script><script src="gallery.js?v=060"></script><script src="app.js?v=060"></script>
 </html>

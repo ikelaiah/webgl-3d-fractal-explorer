@@ -2,17 +2,25 @@
 
 [**Open Forma in your browser**](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) · [**Download the v0.2.1 offline ZIP**](https://github.com/ikelaiah/webgl-3d-fractal-explorer/archive/refs/tags/v0.2.1.zip) · [Release notes](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest)
 
-Explore 15 fractal families with three variations each. Orbit and zoom in **Normal**, then switch to **Studio** to light the sculpture, adjust its material and render a still, turntable or camera animation. Rendering runs on your device.
+Explore 25 fractal families with five variations each. Orbit and zoom in **Normal**, then switch to **Studio** to light the sculpture, adjust its material and render a still, turntable or camera animation. Rendering runs on your device.
 
 | Normal | Studio |
 | --- | --- |
 | ![Mandelbulb with the Verdigris palette on a dark background](examples/normal.png) | ![The same Mandelbulb floating above the shadowed studio floor](examples/studio.png) |
 
-## Forma v0.5.0
+## Forma v0.6.0
 
-To try the new lighting, choose **Studio → Lighting → Scene → Porcelain Gallery**, then switch quality to **Photo**. Set **Lighting → Shadows & floor → Shadow model** to **Sampled area** and **Camera → Light transport** to **Global illumination**. Try a saturated material and watch for color reflected onto the floor as the image refines.
+Open **Shape → All shapes** and try **Organic → Fractal lotus**. Select **Spiral blossom**, then change **Petal angle**. For a geometric alternative, try **Curves → 3D Hilbert curve → Vortex**. The [gallery](#fractal-gallery) lists all 125 variations.
 
-The new lighting, spectral glass, lens effects and offline Ultra presets are optional. For a repeatable speed check, use **Studio → Render → Studio benchmark & profiler**.
+- The star beside the category menu saves a family. The star beside **Variation** saves that specific variation. Find both under **Favourites**. Stars stay in this browser when local storage is available. Use **Scenes** to keep custom slider values, lighting and camera settings.
+- **Shuffle** picks a random seed. To repeat the geometry, enter the same integer from 0 to 4294967295 in **Seed** and click **Generate**. This sets the family, variation, shape adjustment, twist, power and base iterations and returns the camera to the starting pose.
+- Each family has its own adjustment below the variation previews. The percentage is an offset from the preset. Double-click to reset it. Choosing a family resets this adjustment to zero. Scenes from v0.5.0 open at zero with their existing family and variation IDs.
+
+## Studio lighting
+
+To try the lighting, choose **Studio → Lighting → Scene → Porcelain Gallery**, then switch quality to **Photo**. Set **Lighting → Shadows & floor → Shadow model** to **Sampled area** and **Camera → Light transport** to **Global illumination**. Try a saturated material and watch for color reflected onto the floor as the image refines.
+
+The lighting, spectral glass, lens effects and offline Ultra presets are optional. For a repeatable speed check, use **Studio → Render → Studio benchmark & profiler**.
 
 Studio now learns a WebGL 2 preview resolution as you navigate. On Windows, adaptive motion can also reconstruct a sharper preview from successive frames. The preview settings leave the sample count and resolution of stills and exports unchanged.
 
@@ -39,14 +47,14 @@ The profiler shows median and 95th percentile latency plus observation counts. T
 
 ### Viewing modes
 
-Forma starts in **Normal**. Choosing a fractal now keeps your current viewing mode across all 15 shapes. If you turn on **Studio**, it stays on as you browse the gallery. Saved scenes still restore the mode you saved.
+Forma starts in **Normal**. Choosing a fractal now keeps your current viewing mode across all 25 shapes. If you turn on **Studio**, it stays on as you browse the gallery. Saved scenes still restore the mode you saved.
 
 The Apollonian gasket keeps its white porcelain preset in either mode.
 
 ## Getting started
 
 - **Online** — Open the [live app](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) in a current desktop or mobile browser.
-- **Offline v0.5.0** — From the repository root, run `node tools/standalone.cjs Forma.html` and open the generated file.
+- **Offline v0.6.0** — From the repository root, run `node tools/standalone.cjs Forma.html` and open the generated file.
 - **Offline v0.2.1** — On the [v0.2.1 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.1), choose **Source code (zip)** under **Assets**. Extract [`Forma.html`](https://github.com/ikelaiah/webgl-3d-fractal-explorer/blob/v0.2.1/Forma.html) and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
 - **From source** — Clone the repository or extract the source ZIP, then open `index.html` from the repository root. Keep the accompanying files and folders together. No package installation, build step or server is required.
 
@@ -189,27 +197,39 @@ The diagnostic layers visualize individual components. Their sum can differ from
 
 ## Fractal gallery
 
-Press **S** to switch between Normal and Studio for any shape. Use **Variation** below the gallery to try the three versions of each fractal.
+Press **S** to switch between Normal and Studio for any shape. Use **Variation** below the gallery to try the five versions of each fractal.
 
-| Shape | Geometry | Variations |
-| --- | --- | --- |
-| Mandelbulb | Power-based spherical iteration | Classic, Equatorial bloom, Mirror bulb |
-| Menger sponge | Recursive cube with channels | Classic, Woven lattice, Tilted vaults |
-| Sierpinski | Recursive tetrahedral folds | Tetrahedron, Pinwheel, Spiral reef |
-| Octahedron | Repeated octahedral folds | Classic, Star cluster, Crystal fern |
-| Julia | A 3D slice of a quaternion Julia set | Coral, Twin lobes, Dragon |
-| Apollonian | Repeated sphere inversions | Pearls, Honeycomb, Sea foam |
-| [Apollonian gasket](#3d-apollonian-gasket) | Recursive packing of tangent spheres | Tetrahedral, Open lattice, Inner core |
-| [Mandelbox](#mandelbox) | Box and sphere folds | Classic, Citadel, Inverted |
-| Kleinian groups | A shell or ring repeated by inversions in eight mirror spheres | Chambers, Tangent mirrors, Interlocking rings |
-| Jerusalem cube | Eight large corner cubes and twelve smaller edge cubes at each subdivision | Classic, Open frame, Narrow gates |
-| Menger snowflake | A sixfold Menger construction and a rotated cubic weave | Crystal, Branching cross, Hexagonal weave |
-| Dodecahedral fractal | Scaled copies at the 20 vertices of a dodecahedron | Golden cluster, Open lattice, Facets |
-| Quaternion Mandelbrot | A 3D slice with a different constant quaternion at each point | Quadratic, Cubic, Quaternion twist |
-| 3D Koch snowflake | An octahedral seed with recursively raised tetrahedral peaks | Octahedral, Pyramid peaks, Rotated folds |
-| Amazing Surf | A two-axis box fold followed by sphere inversion, scaling and rotation | Breaking wave, Terraces, Whirlpool |
+| Shape | Geometry | Adjustment | Variations |
+| --- | --- | --- | --- |
+| Mandelbulb | Power-based spherical iteration | Polar offset | Classic, Equatorial bloom, Mirror bulb, Polar fold, Burning bulb |
+| Menger sponge | Recursive cube with channels | Cell offset | Classic, Woven lattice, Tilted vaults, Braided grid, Twisted columns |
+| Sierpinski | Recursive tetrahedral folds | Apex shift | Tetrahedron, Pinwheel, Spiral reef, Windmill, Forked reef |
+| Octahedron | Repeated octahedral folds | Branch offset | Classic, Star cluster, Crystal fern, Crystal braid, Winged star |
+| Julia | A 3D slice of a quaternion Julia set | Real constant | Coral, Twin lobes, Dragon, Seahorse, Lantern |
+| Apollonian | Repeated sphere inversions | Inversion strength | Pearls, Honeycomb, Sea foam, Filigree, Foam cells |
+| [Apollonian gasket](#3d-apollonian-gasket) | Recursive packing of tangent spheres | Sphere radius | Tetrahedral, Open lattice, Inner core, Loose packing, Hollow pearls |
+| [Mandelbox](#mandelbox) | Box and sphere folds | Inversion radius | Classic, Citadel, Inverted, Fortress, Deep vault |
+| Kleinian groups | A shell or ring repeated by inversions in eight mirror spheres | Shell thickness | Chambers, Tangent mirrors, Interlocking rings, Wide chambers, Rib cage |
+| Jerusalem cube | Eight large corner cubes and twelve smaller edge cubes at each subdivision | Corner ratio | Classic, Open frame, Narrow gates, Deep recess, Thin arches |
+| Menger snowflake | A sixfold Menger construction and a rotated cubic weave | Branch reach | Crystal, Branching cross, Hexagonal weave, Stellar, Woven arms |
+| Dodecahedral fractal | Scaled copies at the 20 vertices of a dodecahedron | Fold scale | Golden cluster, Open lattice, Facets, Dense cluster, Golden twist |
+| Quaternion Mandelbrot | A 3D slice with a different constant quaternion at each point | Fourth coordinate | Quadratic, Cubic, Quaternion twist, Offset slice, Spindle |
+| 3D Koch snowflake | An octahedral seed with recursively raised tetrahedral peaks | Peak height | Octahedral, Pyramid peaks, Rotated folds, Low facets, Needle peaks |
+| Amazing Surf | A two-axis box fold followed by sphere inversion, scaling and rotation | Inversion scale | Breaking wave, Terraces, Whirlpool, Breaking foam, Sandbar |
+| Romanesco fractal | Spirals of smaller tapered florets | Spiral angle | Fibonacci, Whorl, Wide crown, Spire, Pinwheel |
+| Icosahedral fractal | Repeated clusters at the twelve vertices of an icosahedron | Fold scale | Golden tips, Open star, Beaded, First shell, Twisted tips |
+| Fractal torus | Smaller rings arranged around each parent torus | Tube radius | Chainmail, Four links, Orbitals, Wreath, Triad |
+| 3D Hilbert curve | A continuous tube following a 3D Hilbert path | Tube radius | Cubic, Vortex, Spherical, Offset, Ring |
+| Pythagoras tree | Cubes branching along the legs of right triangles | Branch angle | Square tree, Leaning grove, Spiral boughs, Right angles, Windblown |
+| Mandelbulb–Mandelbox hybrid | Alternating spherical power, box folds and sphere inversions | Box fold | Quartic, Cubic, Inverted, Quintic, Open poles |
+| Cantor dust | Separated corner copies with selectable solid shapes | Separation | Cubes, Spheres, Octahedra, Dense grid, Rotated dust |
+| Fractal coral | Tapered branches with repeated forks | Branch spread | Staghorn, Antlers, Sea fan, Reef, Feather |
+| Kaleidoscopic IFS | Repeated mirror folds in a dihedral wedge | Fold scale | Fivefold, Triangular, Sixfold, Twisted mirror, Eightfold |
+| Fractal lotus | Layers of smaller ellipsoidal petals | Petal angle | Bloom, Water lily, Cupped petals, Spiral blossom, Double flower |
 
-These are finite renderings. Dodecahedral clusters and Pyramid peaks use stepped recursion depths to keep the individual facets visible. A ray through an opening can miss the surface. Double-click a visible edge to focus on it.
+These are finite renderings. Dodecahedral clusters and Pyramid peaks use stepped recursion depths to keep the individual facets visible. Romanesco, torus, Hilbert, Pythagoras tree, coral and lotus use bounded constructions shared by CPU, WebGL 2 and WebGPU. Their detail changes in steps as iterations increase. For example, the Hilbert path uses orders 1, 2 and 3 at 3–6, 7–19 and 20 or more effective iterations. Complex assemblies can be slower to trace, especially on CPU.
+
+A ray through an opening can miss the surface. Double-click a visible edge to focus on it.
 
 ## Mandelbox
 
@@ -239,11 +259,13 @@ In **Glass & caustics**, choose **Glass optics → Spectral** with a transparent
 
 ## 3D Apollonian gasket
 
-Select **Apollonian gasket** below the six original shapes. It starts with the **Neutral** palette and **White porcelain** finish. When you leave the gasket, the previous palette and finish return. Any palette or finish you explicitly changed carries over independently.
+Select **Inversions → Apollonian gasket**. It starts with the **Neutral** palette and **White porcelain** finish. When you leave the gasket, the previous palette and finish return. Any palette or finish you explicitly changed carries over independently.
 
 - **Tetrahedral** starts with four mutually tangent spheres and recursively fills the gaps.
 - **Open lattice** removes the four largest spheres so you can look inside.
 - **Inner core** keeps the four original spheres and the packing inside them, omitting small spheres along the outer boundary.
+- **Loose packing** shrinks the spheres to leave gaps.
+- **Hollow pearls** shrinks the spheres in the open lattice.
 
 Increase **Base iterations** to add smaller spheres. The packing has a finite detail limit so it fits in the WebGL shader. For perfectly round spheres, leave **Twist** at zero.
 
@@ -304,23 +326,23 @@ Run the rendering checks with Node.js 20 or later.
 
 ~~~sh
 node --test tests/*.test.cjs
-node tests/benchmark.cjs --compare-sampling
+node tests/benchmark.cjs --gallery --compare-sampling
 ~~~
 
 With Python Playwright and Chromium installed, run `python tests/panel.py` to check the controls with mouse and touch input at desktop and mobile sizes.
 
 Run `python tests/animation.py` with Playwright, Chromium, FFmpeg and ffprobe to check camera path restoration, decode both animation formats and export a small 2,048-sample Ultra still. Pass the standalone HTML path as an optional argument to test that build.
 
-Run `python tests/navigation.py` with Playwright and Chromium with SwiftShader support to exercise the Windows policy, CPU navigation, isolated WebGL presentation, buffer swaps, history invalidation, geometry reuse, temporal upscaling, the profiler, spectral glass, global illumination, GPU denoising, pedestals, float fallback and the WebGL and WebGPU shaders for all 15 shapes. This test runs under software graphics. It verifies CPU fallback first, then simulates a hardware adapter name to exercise the accelerated path. Native Windows drivers require a separate check.
+Run `python tests/navigation.py` with Playwright and Chromium with SwiftShader support to exercise the Windows policy, CPU navigation, isolated WebGL presentation, buffer swaps, history invalidation, geometry reuse, temporal upscaling, the profiler, spectral glass, global illumination, GPU denoising, pedestals, float fallback and the WebGL and WebGPU shaders for all 25 shapes. This test runs under software graphics. It verifies CPU fallback first, then simulates a hardware adapter name to exercise the accelerated path. Native Windows drivers require a separate check.
 
-The tests compare matched rays in moving and stationary frames for all 15 families, check variation geometry and follow representative surfaces to 32,768×. They also check palette tints on every finish, independent light colors and positions, floor reflections, floating height, shadows, backdrop colors, and tone adjustments. Studio checks include all 39 finishes, all nine environment maps, surface properties, camera projection, progressive pass determinism, secondary bounces, transparent coverage and bloom across image bands.
+The tests compare matched rays in moving and stationary frames for the original 15 families, check distinct geometry for all 125 variations and follow representative surfaces to 32,768×. They also check palette tints on every finish, independent light colors and positions, floor reflections, floating height, shadows, backdrop colors, and tone adjustments. Studio checks include all 39 finishes, all nine environment maps, surface properties, camera projection, progressive pass determinism, secondary bounces, transparent coverage and bloom across image bands.
 
-The benchmark runs single-threaded. It reports warmed medians for four small scenes, then compares fixed and adaptive 16-sample rendering on the same porcelain gasket. Use the same device and load when comparing revisions. These figures do not predict interactive frame rates or full-resolution GPU times.
+The benchmark runs single-threaded. It reports warmed medians for four reference scenes and, with `--gallery`, all ten new families. The `--compare-sampling` option compares fixed and adaptive 16-sample rendering on the same porcelain gasket. Use the same device and load when comparing revisions. These figures do not predict interactive frame rates or full-resolution GPU times.
 
 ### Maintaining the offline assets
 
 The app runs without a build step. To create an optional single-file download with the scripts, styles and HDR lighting embedded, run `node tools/standalone.cjs Forma.html` from the repository root.
 
-After changing the default camera, shapes or materials, regenerate the three WebP files in `previews/` using `node tools/build-previews.cjs` with FFmpeg on PATH. The generator uses Forma's CPU renderer. The application does not need FFmpeg at runtime.
+After changing the default camera, shapes or materials, regenerate the three WebP files in `previews/` using `node tools/build-previews.cjs` with FFmpeg on PATH. Use `node tools/build-previews.cjs --shapes` to rebuild just the gallery. The generator uses Forma's CPU renderer. The application does not need FFmpeg at runtime.
 
 After changing the shared GLSL shader in `gpu.js`, regenerate `kernel.js` from the repository root with `node tools/build-webgpu.cjs` and the `naga` executable from `naga-wasi-cli@0.1.0` on PATH. To repack the nine HDRIs, use `node tools/pack-lights.cjs path/to/hdri` with a directory containing the named 1K RGBE sources.

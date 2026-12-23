@@ -110,9 +110,18 @@ def exercise(browser, url):
     page.evaluate("()=>$('#renderPanel').close()")
     settle()
 
+    # Check one of the packed geometries in the isolated Normal worker.
+    page.evaluate("""async()=>{
+      const d=takeGraphics('Normal',18,4)
+      try{
+        const s={...scene(),studio:false,kind:18,variant:4,form:.27,w:40,h:32,refH:32}
+        const {pixels}=await d.strip(s,0,s.h)
+        if(!pixels.some((v,i)=>i%4!==3&&v>60))throw Error('Empty Normal worker image')
+      }finally{d.close()}
+    }""")
     # Exercise the renderers directly. Production rejects software WebGPU
     # adapters before creating a device, even in explicit WebGPU mode.
-    for kind in range(15):
+    for kind in range(page.evaluate("shapes.length")):
         page.evaluate("""async kind=>{
           const s={...scene(),kind,variant:0,w:48,h:40,refH:40,samples:1,pass:0,bounces:0,bloom:0}
           const adapter=await navigator.gpu.requestAdapter()
@@ -122,6 +131,12 @@ def exercise(browser, url):
           try{
             for(const engine of [gl,compute]){
               const [ref,guide]=await engine.sample(s,0,s.h)
+              if(!guide.some((v,i)=>i%4===3&&v>0))throw Error('Empty surface '+kind)
+              if(kind>=15){
+                const [,adjusted]=await engine.sample({...s,form:.72},0,s.h)
+                if(!adjusted.some((v,i)=>i%4===3&&Math.abs(v-guide[i])>.001))
+                  throw Error('Geometry control had no effect '+kind)
+              }
               const frame={...s,resident:true,preview:true}
               for(let y=0;y<s.h;y+=9)await engine.sample(frame,y,Math.min(9,s.h-y))
               const context=new OffscreenCanvas(s.w,s.h).getContext('2d',{willReadFrequently:true})
@@ -169,7 +184,7 @@ def exercise(browser, url):
           }
         }""", kind)
     assert not errors, errors
-    print('All 15 WebGL and WebGPU previews and final renders passed')
+    print('All 25 WebGL and WebGPU previews and final renders passed')
     page.evaluate("""async()=>{
       // Compile the extended material and light code for each formula.
       const canvas=new OffscreenCanvas(1,1)

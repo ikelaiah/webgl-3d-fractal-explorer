@@ -6,7 +6,9 @@ const scene={studio:true,variant:0,power:8,iterations:14,twist:0,light:1,julia:[
   w:128,h:96,refH:96,distance:3.85,scale:1.12,lift:.078,forward,eye:forward.map(x=>-3.85*x),
   right:[cos(y),0,-sin(y)],up:[-sin(y)*sin(p),cos(p),-cos(y)*sin(p)],
   palette:Array(3).fill([255,255,255]),material:'porcelain'}
-for(const kind of [0,6,7,9]){
+const cases=[0,6,7,9]
+if(process.argv.includes('--gallery'))cases.push(...Array.from({length:10},(_,i)=>15+i))
+for(const kind of cases){
   const r=render({...scene,kind})
   const times=[]
   let hits=0

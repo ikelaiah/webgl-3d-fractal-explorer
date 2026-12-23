@@ -23,7 +23,7 @@ function createLibrary(){
     for(const root of document.querySelectorAll(roots[type])){
       for(const el of root.querySelectorAll('input,select')){
         const key=el.id||el.getAttribute('aria-label')
-        if(key&&key!=='workers'&&key!=='calibrate'&&el.type!=='file'&&key!=='spin'&&key!=='variant')controls.set(key,el)
+        if(key&&key!=='category'&&key!=='shapeSeed'&&key!=='workers'&&key!=='calibrate'&&el.type!=='file'&&key!=='spin'&&key!=='variant')controls.set(key,el)
       }
     }
     return controls
@@ -73,8 +73,7 @@ function createLibrary(){
     }
     if(full){
       spin.checked=false;setAuto(false);lab.clear()
-      previousLook=null;choose(rec.kind)
-      variant=rec.variant;$('#variant').selectedIndex=variant
+      previousLook=null;choose(rec.kind,rec.variant)
       yaw=targetYaw=rec.yaw;pitch=targetPitch=rec.pitch;distance=rec.distance;zoom=targetZoom=rec.zoom
       center=rec.center.slice();historyStack=[]
       setStudio(rec.studio)

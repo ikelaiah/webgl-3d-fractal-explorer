@@ -56,7 +56,7 @@ def exercise(browser, url, width, height, mobile):
                     if(theme!==neutral||material!=='porcelain')return false
                 }else if(theme!==0||material!=='classic')return false
             }
-            return buttons.length===15
+            return buttons.length===25
         }""", expected_studio)
 
     check_gallery(False)
@@ -113,6 +113,42 @@ def exercise(browser, url, width, height, mobile):
     assert page.evaluate("$('#panelBody').scrollTop>0")
     tab('geometry')
     assert page.evaluate("$('#panelBody').scrollTop===0")
+    page.select_option('#category', 'Organic')
+    assert page.locator('#shapes button:visible').count() == 4
+    click('#shapes [title="Fractal lotus"]')
+    click('#starShape')
+    click('#variations [title="Spiral blossom"]')
+    click('#starVariant')
+    assert page.evaluate("kind===24&&variant===3&&studio&&shapeForm.getAttribute('aria-label')==='Petal angle'")
+    assert len(page.evaluate("JSON.parse(localStorage.getItem('forma.favourites'))")) == 2
+    page.select_option('#category', 'stars')
+    click('#savedShapes button:first-child')
+    assert page.evaluate("kind===24&&variant===0&&studio")
+    click('#savedShapes button:last-child')
+    assert page.evaluate("variant===3&&$('#variant').selectedIndex===3")
+    click('#starVariant')
+    assert page.locator('#savedShapes button').count() == 1
+    page.locator('#shapeSeed').fill('1024')
+    click('#generateShape')
+    snapshot = '()=>[kind,variant,shapeForm.value,twist.value,power.value,detail.value,studio]'
+    expected = page.evaluate(snapshot)
+    click('#shuffleShape')
+    page.locator('#shapeSeed').fill('1024')
+    click('#generateShape')
+    assert page.evaluate(snapshot) == expected
+    assert page.evaluate("""async()=>{
+        choose(18,4);shapeForm.value='31'
+        const record=library.capture()
+        choose(0)
+        await library.restore(record)
+        if(kind!==18||variant!==4||scene().form!==.31||!studio)return false
+        choose(1,2)
+        const old=library.capture()
+        delete old.values.form
+        shapeForm.value='92'
+        await library.restore(old)
+        return kind===1&&variant===2&&scene().form===0&&$('#variant').selectedIndex===2
+    }""")
     click('#performanceButton')
     assert page.locator('#renderPanel').is_visible()
     assert not page.locator('#gpuAccumulation').is_checked()

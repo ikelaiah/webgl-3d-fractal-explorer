@@ -15,7 +15,6 @@ document.querySelectorAll('[data-icon]').forEach(el=>el.insertAdjacentHTML('afte
 const on=(key,fn)=>$('[data-icon='+key+']').onclick=fn
 const neutral=themes.findIndex(([name])=>name==='Neutral')
 let material='classic'
-const julias=[[-.2,.7,0,0],[-.65,.32,.28,.12],[-.54,-.48,.21,.23]]
 let variant=0,targetYaw,targetPitch,targetZoom
 const policy=rendererPolicy(navigator,location.search)
 const view=$('#view'),ctx=view.getContext('2d',{willReadFrequently:policy.windows}),spin=$('#spin'),engine=$('#engine')
@@ -50,6 +49,9 @@ function slider(name,min,max,value,unit='',parent=$('#ranges'),step=1){
   input.oninput=()=>{sync();request()}
   return input
 }
+const shapeForm=slider('Shape adjustment',-100,100,0,'%')
+shapeForm.id='form'
+shapeForm.ondblclick=()=>{shapeForm.value=0;shapeForm.oninput()}
 const power=slider('Power',2,16,8),twist=slider('Twist',-120,120,0,'°'),detail=slider('Base iterations',3,30,14)
 const light=slider('Light intensity',10,180,100,'%', $('#normalLight'))
 light.ondblclick=()=>{light.value=100;light.oninput()}
@@ -208,6 +210,7 @@ twist.ondblclick=()=>{twist.value=0;twist.oninput()}
 const add=(a,b,t)=>a.map((x,i)=>x+b[i]*t)
 function scene(){
   const lighting=studio?{...studioSettings(),...editor.snapshot(),...lab.snapshot()}:{}
+  lighting.form=+shapeForm.value/100
   // Keep the studio camera above its floor without limiting close orbits.
   if(studio){
     photo.prepare(lighting)
@@ -241,7 +244,7 @@ function setMaterial(id){
   select('#materials',Object.keys(materials).indexOf(id))
 }
 let previousLook
-function choose(i){
+function choose(i,variation=0){
   if(shapes[i].porcelain){
     previousLook??={theme,material}
     setTheme(neutral)
@@ -251,14 +254,18 @@ function choose(i){
     setMaterial(previousLook.material)
     previousLook=null
   }
-  kind=i;variant=0;home()
+  kind=i;variant=variation;home()
+  shapeForm.value=0;shapeForm.sync()
+  shapeForm.parentElement.firstChild.nodeValue=shapes[i].parameter
+  shapeForm.setAttribute('aria-label',shapes[i].parameter)
   select('#shapes',i)
   $('#shapeName').textContent=shapes[i].name
   power.parentElement.hidden=i!==0
   $('#variant').replaceChildren(...shapes[i].variants.map((v,j)=>new Option(v,j)))
+  galleryUI.refresh()
 }
-$('#variant').onchange=e=>{variant=+e.target.value;home();e.target.blur();request()}
-// The gallery is static. Decode two sprite sheets instead of tracing 42
+$('#variant').onchange=e=>{variant=+e.target.value;galleryUI.refresh();home();e.target.blur();request()}
+// Decode two sprite sheets instead of tracing gallery
 // scenes on the UI thread each time the page opens.
 function swatch(index,columns,count){
   const el=document.createElement('i')
@@ -268,17 +275,7 @@ function swatch(index,columns,count){
   el.style.backgroundPosition=(index%columns)*100/(columns-1)+'% '+Math.floor(index/columns)*100/(rows-1)+'%'
   return el
 }
-shapes.forEach(({name},i)=>{
-  const b=document.createElement('button')
-  b.title=name
-  b.setAttribute('aria-label',name)
-  const caption=document.createElement('span')
-  caption.textContent=name==='Dodecahedral fractal'?'Dodecahedral':name
-  b.append(swatch(i,5,shapes.length),caption);$('#shapes').append(b)
-  b.onclick=()=>{
-    choose(i);request()
-  }
-})
+const galleryUI=createGallery()
 choose(0)
 themes.forEach(([name,...colors],i)=>{
   const b=document.createElement('button')
@@ -529,7 +526,7 @@ function renderTile({id,s,start,end,mask,guide}){
 }
 function workerSource(){
   const constants='const materials='+JSON.stringify(materials)+',surfaceDefaults='+JSON.stringify(surfaceDefaults)+',studios='+JSON.stringify(studios)
-  const functions=[marchRadius,develop,developSteps,studioRenderer,appearance,mandelboxSettings,gasketSpheres,renderer,renderTile]
+  const functions=[construction,primitiveField,marchRadius,develop,developSteps,studioRenderer,appearance,mandelboxSettings,gasketSpheres,renderer,renderTile]
   return new Blob([constants,'\n',functions.join('\n'),`
 let map,lightMap
 onmessage=({data})=>{
@@ -1139,7 +1136,7 @@ view.onpointermove=e=>{
 }
 window.onkeydown=e=>{
   if(e.key==='Escape')editor.arm(false)
-  if(e.target.matches('select')||e.target.matches('input')&&e.key.startsWith('Arrow')||$('dialog[open]')||e.ctrlKey||e.metaKey)return
+  if(e.target.matches('select,#shapeSeed')||e.target.matches('input')&&e.key.startsWith('Arrow')||$('dialog[open]')||e.ctrlKey||e.metaKey)return
   if(e.repeat&&['s','z','h'].includes(e.key.toLowerCase()))return
   const action={s:()=>setStudio(!studio),z:auto.onclick,r:reset,h:()=>toggle(),'+':()=>magnify(2),'=':()=>magnify(2),'-':()=>magnify(.5),
     arrowleft:()=>orbit(-.1,0),arrowright:()=>orbit(.1,0),arrowup:()=>orbit(0,-.1),arrowdown:()=>orbit(0,.1)}[e.key.toLowerCase()]

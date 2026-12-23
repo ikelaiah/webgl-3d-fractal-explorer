@@ -231,7 +231,7 @@ function createPhotography(){
     const wall=placement.value==='Wall mounted'
     s.placement=placement.value
     if(placement.selectedIndex){
-      const key=[kind,variant,power.value,twist.value,detail.value,wall].join('/')
+      const key=[kind,variant,s.form,power.value,twist.value,detail.value,wall].join('/')
       if(key!==cached){
         bottom=supportHeight({...s,studio:true,kind,variant,julia:julias[variant],material,
           power:+power.value,twist:+twist.value*Math.PI/180,iterations:+detail.value},wall)

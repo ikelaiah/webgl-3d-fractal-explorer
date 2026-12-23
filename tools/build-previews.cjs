@@ -3,7 +3,7 @@
 const {execFileSync}=require('node:child_process')
 const fs=require('node:fs')
 const render=require('../render.js')
-const {themes,shapes}=require('../catalog.js')
+const {themes,shapes,julias}=require('../catalog.js')
 fs.mkdirSync('previews',{recursive:true})
 function encode(name,w,h,input){
   const data=execFileSync('ffmpeg',['-v','error','-f','rawvideo','-pixel_format','rgba','-video_size',w+'x'+h,
@@ -27,8 +27,11 @@ function sheet(name,w,h,cols,items){
   })
   encode(name,width,height,pixels)
 }
-sheet('shapes',104,78,5,shapes.map(({width},i)=>({...pose(i),thumb:true,iterations:9,
-  scale:Math.max(.79,width-.04),palette:[[69,91,105],[174,193,203],[234,242,242]]})))
+sheet('shapes',144,108,5,shapes.flatMap(({width,variants},i)=>variants.map((_,variant)=>({
+  ...pose(i),variant,julia:julias[variant],thumb:true,iterations:14,
+  scale:i>=15?[.72,.82,.71,.95,.72,.86,.9,.71,.84,.75][i-15]:Math.max(.79,width-.04),palette:[[66,100,116],[160,196,210],[241,247,243]]
+}))))
+if(process.argv.includes('--shapes'))process.exit(0)
 sheet('materials',72,72,9,Object.keys(render.materials).map(material=>{
   const color=material==='neon'?[46,233,203]:[255,255,255]
   return {...pose(0),material,properties:render.surfaceDefaults[material],sample:true,studio:true,

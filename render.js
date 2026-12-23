@@ -121,7 +121,7 @@ function gasketSpheres(iterations,variant,clustered=false){
   if(gasketSpheres.limit!==limit||gasketSpheres.variant!==variant){
     const balls=gasketSpheres.all.filter(([x,y,z,r])=>{
       if(r<1/limit)return false
-      if(variant===1)return r<.4
+      if(variant===1||variant===4)return r<.4
       if(variant===2)return r>.4||Math.hypot(x,y,z)+r<1-1e-7
       return true
     })
@@ -165,13 +165,15 @@ function gasketSpheres(iterations,variant,clustered=false){
 
 // Fold scale, world-to-fractal scale and minimum squared inversion radius.
 function mandelboxSettings(variant){
-  return [[2,6.1,.25],[2.8,4.9,.25],[-2.2,2.24,.4]][variant]
+  return [[2,6.1,.25],[2.8,4.9,.25],[-2.2,2.24,.4],[2.36,5.12,.48],[-1.81,2.95,.2]][variant]
 }
 
 // Conservative radial limits. Rotating a sample about Y preserves its radius.
 // Keep unbounded folds and precision picking on the original march.
 function marchRadius(s){
   if(!s.studio||s.sample)return 0
+  if(s.kind>=15)return s.kind===20?2.32:2.04
+  if(s.form||s.variant>=3)return 2.55
   if(s.kind===0)return s.power>=5?1.43:2.12
   if(s.kind===7)return s.variant===2?2.05:2.42
   return [0,1.45,1.6,1.54,1.9,1.26,1.39,0,1.8,1.55,0,1.55,2.5,1.54,0][s.kind]||0
@@ -184,8 +186,12 @@ function renderer(s) {
   const look=appearance(s)
   const {finish,id,sharpness}=look
   const balls=kind===6?gasketSpheres(iterations,variant):null
-  const cells=balls?.length>=64?gasketSpheres.cells:null
+  const form=s.form||0
+  const packing=(variant===3?.72:variant===4?.87:1)+form*.09
+  const cells=balls?.length>=64&&packing===1?gasketSpheres.cells:null
   const box=kind===7?mandelboxSettings(variant):null
+  const model=kind>=15&&!s.sample?construction(s):null
+  const sdf=model?primitiveField(model,kind):null
   let trap
   // Rotate the sample around Y and compensate for stretching in the distance bound.
   function field(x,y,z,picking=false) {
@@ -194,17 +200,99 @@ function renderer(s) {
     return raw(co*x-si*z,y,si*x+co*z,picking)/(1+abs(twist)*min(1.5,sqrt(x*x+z*z)))
   }
   function raw(x,y,z,picking) {
+    if(sdf){
+      const dist=sdf(x,y,z)
+      trap=sdf.trap
+      return dist
+    }
     let a=x,b=y,c=z,r=0,d=1,t
     trap=2
     if(s.sample)return sqrt(x*x+y*y+z*z)-1
+    if(kind===16){
+      const phi=1.618033989,k=[2.63,2.98,2.38,2.62,2.63][variant]+.18*form
+      a*=1.57;b*=1.57;c*=1.57;d=1.57
+      const limit=min(iterations,(variant===3?1:2)+Math.floor(iterations/12))
+      for(let i=0;i<limit;i++){
+        if(a*a+b*b+c*c>15)break
+        a=abs(a);b=abs(b);c=abs(c)
+        const ab=a+phi*b,bc=b+phi*c,ca=c+phi*a
+        trap=min(trap,.6*abs(a-b)+.4*c)
+        const step=k-1
+        a*=k;b*=k;c*=k
+        if(ab>=bc&&ab>=ca){a-=step;b-=step*phi}
+        else if(bc>=ca){b-=step;c-=step*phi}
+        else{c-=step;a-=step*phi}
+        if(variant===4){t=a;a=.8*a-.6*b;b=.6*t+.8*b}
+        d*=k
+      }
+      a=abs(a);b=abs(b);c=abs(c)
+      if(variant===2)return (sqrt(a*a+b*b+c*c)-1.55)/d
+      return (max(a+b+c,phi*a+b/phi,phi*b+c/phi,phi*c+a/phi)-phi-1)*.577350269/d
+    }
+    if(kind===20){
+      // Alternate a box fold and sphere inversion with a spherical power.
+      const fold=[.86,.59,.74,.92,.68][variant]+.12*form
+      const degree=variant===1?3:variant===3?5:4
+      for(let i=0;i<iterations;i++){
+        r=sqrt(a*a+b*b+c*c)
+        if(r>4)break
+        trap=min(trap,.27*r+abs(b))
+        if(i%2===0){
+          const k=degree*atan2(b,a),theta=degree*acos(max(-1,min(1,c/max(1e-12,r))))
+          const m=pow(r,degree-1)
+          d=degree*m*d+1
+          a=m*r*sin(theta)*cos(k)+x;b=m*r*sin(theta)*sin(k)+y;c=m*r*cos(theta)+z
+        }else{
+          a=2*max(-fold,min(fold,a))-a
+          b=2*max(-fold,min(fold,b))-b
+          if(variant!==4)c=2*max(-fold,min(fold,c))-c
+          t=(variant===2?-1.68:1.75)/max(.4,min(1,a*a+b*b+c*c))
+          a=a*t+x;b=b*t+y;c=c*t+z;d=abs(t)*d+1
+        }
+      }
+      return r>1?.5*log(r)*r/d:0
+    }
+    if(kind===21){
+      const k=(variant===3?2.35:2.72)+.3*form
+      const limit=1+Math.floor(min(30,iterations)/7)
+      a*=1.17;b*=1.17;c*=1.17;d=1.17
+      for(let i=0;i<limit;i++){
+        a=k*abs(a)-(k-1);b=k*abs(b)-(k-1);c=k*abs(c)-(k-1)
+        if(variant===4){t=a;a=.96*a-.28*b;b=.28*t+.96*b}
+        d*=k
+        trap=min(trap,.7*abs(a)+.3*abs(c))
+      }
+      if(variant===1)return (sqrt(a*a+b*b+c*c)-1)/d
+      if(variant===2)return (abs(a)+abs(b)+abs(c)-1.2)*.577350269/d
+      return (max(abs(a),abs(b),abs(c))-1)/d
+    }
+    if(kind===23){
+      // Reflect into a dihedral wedge and fold about a tilted mirror.
+      const angle=Math.PI/[5,3,6,4,8][variant],u=sin(angle),v=cos(angle)
+      const k=2.61+.29*form
+      for(let i=0;i<iterations;i++){
+        if(a*a+b*b+c*c>12)break
+        a=abs(a);b=abs(b);c=abs(c)
+        for(let j=0;j<4;j++){
+          t=max(0,c*v-a*u)
+          a+=2*t*u;c=abs(c-2*t*v)
+        }
+        if(b>a){t=b;b=a;a=t}
+        trap=min(trap,abs(b-c)+.33*abs(a))
+        a=k*a-(k-1)*1.13;b=k*b-(k-1)*(variant===1?.76:.56);c*=k
+        if(variant===3){t=b;b=.8*b-.6*c;c=.6*t+.8*c}
+        d*=k
+      }
+      return (sqrt(a*a+b*b+c*c)-1.32)/d
+    }
     if(kind===8){
       // Invert in the nearest of eight mirror spheres at the corners of a cube.
-      const radius2=variant===1?1:4/3
-      const unit=variant===1?1.38:1.12
+      const radius2=variant===1?1:variant===3?1.58:4/3
+      const unit=variant===1?1.38:1.12,band=.18+.085*form
       // All mirrors meet this sphere orthogonally. Its shell bounds the
       // repeated motif and prevents false hits near the inversion poles.
       const invariant=sqrt(3-radius2)
-      let bound=(abs(sqrt(x*x+y*y+z*z)*unit-invariant)-.18)/unit
+      let bound=(abs(sqrt(x*x+y*y+z*z)*unit-invariant)-band)/unit
       if(bound>.32)return bound
       a*=unit;b*=unit;c*=unit;d=unit
       for(let i=0;i<iterations;i++){
@@ -215,13 +303,13 @@ function renderer(s) {
         a=a*t+1;b=b*t+1;c=c*t+1
         if(t===1)break
         d*=t
-        bound=max(bound,(abs(sqrt(a*a+b*b+c*c)-invariant)-.18)/d)
+        bound=max(bound,(abs(sqrt(a*a+b*b+c*c)-invariant)-band)/d)
       }
       r=a*a+b*b+c*c
       const axis=max(abs(a),abs(b),abs(c))
       const tube=sqrt(max(0,r-axis*axis))
       const shell=sqrt(r)-invariant
-      const dist=variant===2?sqrt(shell*shell+(tube-.31)**2)-.12:max(abs(shell)-.18,.27-tube)
+      const dist=variant===2?sqrt(shell*shell+(tube-.31)**2)-.12:max(abs(shell)-band,(variant===4?.54:.27)-tube)
       return max(bound,dist/d)
     }
     if(kind===10&&variant!==2){
@@ -236,16 +324,17 @@ function renderer(s) {
         if(i<5)trap=min(trap,abs(b)+.65*a+.45*c)
         a*=3;b*=3;c*=3;d*=3
         if(a>1){
-          a-=2
-          if(c>1&&variant===0)c-=1.2
-        }else c-=variant===0?1.2:1.1
+          a-=2+.16*form
+          if(c>1&&(variant===0||variant===4))c-=1.2
+        }else c-=variant===0?1.2:variant===3?.55:1.1
         if(variant===1){t=b;b=c;c=t}
+        if(variant===4){t=a;a=.8*a-.6*c;c=.6*t+.8*c}
       }
       return (sqrt(a*a+b*b+c*c)-1)/d
     }
     if(kind===9||kind===10||kind===13){
       // Jerusalem cube, Menger snowflake and Koch surface share an ordered octant.
-      const large=variant===1 ? .38 : variant===2 ? .439:Math.SQRT2-1
+      const large=(variant===1?.38:variant===2?.439:variant===3?.34:variant===4?.46:Math.SQRT2-1)+.018*form
       const gap=1-2*large
       const size=kind===13?1.36:kind===10 ? .76 : .81
       a=abs(x)/size;b=abs(y)/size;c=abs(z)/size;d=1/size
@@ -263,13 +352,13 @@ function renderer(s) {
             a=(a-1+gap)/gap;b=(b-1+gap)/gap;c/=gap;d/=gap
           }
         }else if(kind===10){
-          a=3*a-2;b=3*b;c=3*c;d*=3
+          a=3*a-2-.16*form;b=3*b;c=3*c;d*=3
           if(b>1){b-=2;if(c>1)c-=2}
           t=a;a=.5*t+.8660254*b;b=.5*b-.8660254*t
         }else{
           // Unfold a tetrahedral bump onto the parent octahedron face
           // across its angle bisector, then zoom into the nearest corner.
-          const fold=max(0,-.459700843*(a-.5)+.62796303*(b+c-.5))
+          const fold=max(0,-.459700843*(a-.5)+.62796303*(b+c-(variant===3?.64:variant===4?.36:.5)-.08*form))
           a=2*(a+.919401686*fold)-1
           b=2*(b-1.25592606*fold);c=2*(c-1.25592606*fold)
           d*=2
@@ -285,7 +374,7 @@ function renderer(s) {
     if(kind===11){
       // Choose the nearest of the twenty vertices by projection. Finish
       // with the twelve face planes so the last generation stays faceted.
-      const phi=1.618033989,k=variant===1?3.618033989:3.12
+      const phi=1.618033989,k=(variant===1?3.618033989:variant===3?2.72:3.12)+.2*form
       a*=1.29;b*=1.29;c*=1.29;d=1.29
       for(let i=0;i<iterations;i++){
         if(a*a+b*b+c*c>14||i>=(variant===2?2:3)+Math.floor(iterations/16))break
@@ -299,6 +388,7 @@ function renderer(s) {
         else if(best===bc){a*=k;b=k*b-shift/phi;c=k*c-shift*phi}
         else{a=k*a-shift*phi;b*=k;c=k*c-shift/phi}
         if(variant===2){t=a;a=.8*a-.6*b;b=.6*t+.8*b}
+        if(variant===4){t=b;b=.6*b-.8*c;c=.8*t+.6*c}
         d*=k
       }
       a=abs(a);b=abs(b);c=abs(c)
@@ -307,9 +397,10 @@ function renderer(s) {
     if(kind===12){
       const unit=variant===1?1.1:variant===2?1.25:1.08
       // The sample supplies the constant quaternion, unlike the Julia slice.
-      const real=x*unit-(variant===0 ? .55 : 0),j=y*unit,k=z*unit
+      const real=x*unit-(variant===0||variant===3||variant===4?.55:0),j=y*unit,k=z*unit
       let u=0
       a=real;b=j;c=k
+      const slice=(variant===3?.31:variant===4?.19:0)+.14*form
       const limit=picking?iterations+18:iterations
       for(let i=0;i<limit;i++){
         const v=b*b+c*c+u*u
@@ -329,13 +420,14 @@ function renderer(s) {
           // Right multiplication by the quaternion unit i.
           t=a;a=-b;b=t;t=c;c=u;u=-t
         }
-        a+=real;b+=j;c+=k
+        a+=real;b+=j;c+=k;u+=slice
+        if(variant===4){t=b;b=-u;u=t}
       }
       return r>1 ? .5*r*log(r)/(d*unit) : 0
     }
     if(kind===14){
       // Amazing Surf folds only the XY plane before sphere inversion and rotation.
-      const factor=variant===1?-1.68:variant===2?-1.65:-1.5
+      const factor=(variant===1?-1.68:variant===2?-1.65:variant===3?-1.89:variant===4?-1.26:-1.5)+.12*form
       const unit=variant===1?2.06:2.17
       x*=unit;y*=unit;z*=unit
       a=x;b=y;c=z
@@ -369,7 +461,7 @@ function renderer(s) {
         c=2*max(-1,min(1,c))-c
         r=a*a+b*b+c*c
         if(i<5)trap=min(trap,.65*abs(c)+.22*r)
-        t=box[0]/max(box[2],min(1,r))
+        t=box[0]/max(box[2]+.095*form,min(1,r))
         a=a*t+x;b=b*t+y;c=c*t+z
         d=abs(t)*d+1
         if(a*a+b*b+c*c>400)break
@@ -408,7 +500,7 @@ function renderer(s) {
       let nearest=Infinity
       for(let i=0;i<candidates.length;i+=4){
         const dx=a-candidates[i],dy=b-candidates[i+1],dz=c-candidates[i+2]
-        const radius=candidates[i+3],squared=dx*dx+dy*dy+dz*dz
+        const radius=candidates[i+3]*packing,squared=dx*dx+dy*dy+dz*dz
         if(squared<(nearest+radius)**2){
           nearest=sqrt(squared)-radius
           trap=radius*1.8
@@ -425,7 +517,7 @@ function renderer(s) {
         if(r>4)break
         trap=min(trap,abs(b)+abs(u)+.22*r)
         d*=2*r
-        t=a*a-b*b-c*c-u*u+julia[0]
+        t=a*a-b*b-c*c-u*u+julia[0]+.12*form
         b=2*a*b+julia[1];c=2*a*c+julia[2];u=2*a*u+julia[3];a=t
       }
       return r<=1?0:.5*log(r)*r/max(d,1e-15)
@@ -433,7 +525,7 @@ function renderer(s) {
     if(kind===5){
       const bound=sqrt(x*x+y*y+z*z)-1.22
       if(bound>.02)return bound
-      const factor=variant===1?1.55:variant===2?2.42:2
+      const factor=(variant===1?1.55:variant===2?2.42:variant===3?1.21:variant===4?2.87:2)+.16*form
       a*=1.55;b*=1.55;c*=1.55;d=1.55
       for(let i=0;i<iterations;i++){
         a-=2*Math.floor(.5*a+.5);b-=2*Math.floor(.5*b+.5);c-=2*Math.floor(.5*c+.5)
@@ -450,6 +542,8 @@ function renderer(s) {
         if(r>2)break
         trap=min(trap,abs(c)+.25*r)
         if(r<1e-15)return 0
+        if(variant===3)c=abs(c)
+        if(variant===4){a=abs(a);b=abs(b)}
         // Three angle doublings compute the eighth power without inverse trig.
         if(power===8){
           const xy=sqrt(a*a+b*b)
@@ -462,7 +556,7 @@ function renderer(s) {
           if(variant===2)sp=-sp
           const r2=r*r,r4=r2*r2,r8=r4*r4
           d=8*r4*r2*r*d+1
-          a=r8*st*cp+x;b=r8*st*sp+y;c=r8*ct+z
+          a=r8*st*cp+x;b=r8*st*sp+y;c=r8*ct+z+.13*form
           continue
         }
         let theta=acos(max(-1,min(1,c/r)))*power,phi=atan2(b,a)*power
@@ -473,7 +567,7 @@ function renderer(s) {
         m*=r
         a=m*sin(theta)*cos(phi)+x
         b=m*sin(theta)*sin(phi)+y
-        c=m*cos(theta)+z
+        c=m*cos(theta)+z+.13*form
       }
       return max(0,.5*log(r)*r/d)
     }
@@ -482,13 +576,15 @@ function renderer(s) {
       if(variant){
         t=a
         if(variant===1){a=.8*a-.6*b;b=.6*t+.8*b}
-        else{a=.96*a+.28*c;c=.96*c-.28*t}
+        else if(variant===2){a=.96*a+.28*c;c=.96*c-.28*t}
+        else if(variant===3){a=.6*a-.8*c;c=.8*t+.6*c}
+        else{t=b;b=.8*b-.6*c;c=.6*t+.8*c}
       }
       if(kind===2){
         if(a+b<0){t=a;a=-b;b=-t}
         if(a+c<0){t=a;a=-c;c=-t}
         if(b+c<0){t=b;b=-c;c=-t}
-        a=2*a-.79;b=2*b-.79;c=2*c-.79;d*=2
+        a=2*a-.79;b=2*b-.79-.17*form;c=2*c-.79;d*=2
       }else{
         a=abs(a);b=abs(b);c=abs(c)
         if(a<b){t=a;a=b;b=t}
@@ -496,10 +592,10 @@ function renderer(s) {
         if(b<c){t=b;b=c;c=t}
         if(kind===1){
           a=3*a-1.5;b=3*b-1.5;c=3*c
-          if(c>.75)c-=1.5
+          if(c>.75)c-=1.5+.28*form
           d*=3
         }else{
-          a=2*a-1.28;b*=2;c*=2;d*=2
+          a=2*a-1.28;b=2*b-.21*form;c*=2;d*=2
         }
       }
       trap=min(trap,abs(b)+.35*abs(c))
@@ -516,7 +612,7 @@ function renderer(s) {
   // times that distance. Reject only segments entirely outside the root
   // cube or inside one of its three first-level tunnels. Keep the original
   // stepping sequence for every potential hit, including subpixel hits.
-  const sponge=studio&&kind===1&&!variant&&!twist&&!s.sample
+  const sponge=studio&&!form&&kind===1&&!variant&&!twist&&!s.sample
   function emptySponge(o,dir,start,end){
     const pad=.000002+(end+.015*s.distance)*.46*scale/refH
     const radius=.75+pad
@@ -563,7 +659,7 @@ function renderer(s) {
   // twofold gaskets subtract at most 1.37 per iteration. The other
   // bounds apply only outside the analytic shells in raw().
   const shell=kind===8?(sqrt(variant===1?2:5/3)+.18)/(variant===1?1.38:1.12):0
-  const bounded=studio&&!s.sample&&(kind<=3||kind===5||kind===6||kind===8)
+  const bounded=studio&&!form&&variant<3&&!s.sample&&(kind<=3||kind===5||kind===6||kind===8)
   const stretch=1+1.5*abs(twist||0)
   function clearSegment(x,y,z,lx,ly,lz,b,start,end,sharp){
     // Closest point on the finite segment, including rays leaving it.
@@ -703,6 +799,7 @@ function renderer(s) {
 }
 
 if(typeof module!=="undefined"){
+  var {construction,primitiveField}=require('./geometry.js')
   const studio=require('./studio.js')
   module.exports=Object.assign(renderer,{materials,surfaceDefaults,...studio})
 }
