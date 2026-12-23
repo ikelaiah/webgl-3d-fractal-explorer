@@ -129,6 +129,18 @@ async function createCompute(adapter,source){
   }catch(e){device.destroy();throw e}
 }
 
+// Budget at least two shader hit tolerances and several float32 ULPs
+// per pixel. Only extend the old limit on axis-aligned, stable folds.
+function gpuPrecisionSafe(s){
+  const z=s.magnification||1
+  if(z<800&&(!s.studio||!(s.distance<.005)))return true
+  if(z>4096||s.twist||s.form||s.variant||![1,2,3,11,15,17].includes(s.kind)||
+    !s.eye||!(s.refH>0)||!(s.scale>0)||!(s.distance>0))return false
+  const magnitude=Math.max(1,...s.eye.map(Math.abs))
+  const pixel=s.distance*s.scale/s.refH
+  return Number.isFinite(pixel)&&pixel>=Math.max(1e-6,12*2**-23*magnitude)
+}
+
 function hardwareScheduler(){
   const pipelines=shaderCache(2,d=>d.destroy())
   let compute,attempt,computeKind,serial=Promise.resolve(),brokenGL=false,isolated
@@ -141,7 +153,7 @@ function hardwareScheduler(){
   }
   function supports(s){
     const mode=s.engineMode
-    return !(driverBlocked||!s.studio||!policy.allows(mode)||s.magnification>=800||s.distance<.005||
+    return !(driverBlocked||!s.studio||!policy.allows(mode)||!gpuPrecisionSafe(s)||
       s.photoGL&&mode==='WebGPU'||s.placement==='Wall mounted'||s.layer||s.imperfection||s.anisotropy||(s.properties[3]>.01&&(s.caustics||s.photoGL!=='glass'))||s.fog||s.film)
   }
   async function choose(s){

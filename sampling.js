@@ -43,6 +43,12 @@ function accumulation(s,n){
       for(let c=0;c<4;c++)sum[i+c]+=pixels[j+c]
     }
   }
+  // First-pass guides stay immutable across tiles. Inspect only neighbours
+  // in this band, and only when the variance test would retire a pixel.
+  function discontinuity(i,j){
+    return Math.abs(guide[i+3]-guide[j+3])>.035*Math.abs(guide[i+3])||
+      guide[i]*guide[j]+guide[i+1]*guide[j+1]+guide[i+2]*guide[j+2]<.8
+  }
   function check(pass){
     if(!active||pass%4||pass<4)return
     for(let k=0;k<n;k++){
@@ -54,7 +60,14 @@ function accumulation(s,n){
       if(pass<minimum)continue
       const mean=(sum[i]+sum[i+1]+sum[i+2])/(3*pass)
       const limit=s.threshold*(.12+mean)
-      if(variance[k]<limit*limit*pass*(pass-1)){
+      const budget=limit*limit*pass*(pass-1)
+      if(variance[k]>=budget)continue
+      const depth=guide[i+3]
+      const sensitive=depth>0?(s.reflection&&mean>.65):s.areaShadows&&mean<.35
+      const boundary=depth>0&&(
+        k%s.w&&discontinuity(i,i-4)||k%s.w<s.w-1&&k+1<n&&discontinuity(i,i+4)||
+        k>=s.w&&discontinuity(i,i-4*s.w)||k+s.w<n&&discontinuity(i,i+4*s.w))
+      if(variance[k]<budget*(boundary?.45:sensitive?.65:1)){
         active[k]=0
         remaining--
       }

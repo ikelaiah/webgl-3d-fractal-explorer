@@ -848,9 +848,9 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     }
     return out
   }
-  function pick(u,v){
+  function pick(u,v,precise=true){
     const [o,d]=camera(u,v)
-    return trace(d,true,o)?.slice(0,3)
+    return trace(d,precise,o)?.slice(0,3)
   }
   return {linearTile,photons,pick,trace,tile:(start,end,depth)=>develop({...s,bandStart:start},linearTile(start,end,depth))}
 }

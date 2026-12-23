@@ -67,6 +67,10 @@ function progressiveGL(gl,trace){
   }
   const accumulate=pass(`
     layout(location=1) out vec4 state;
+    bool discontinuity(vec4 a,ivec2 p){
+      vec4 b=texelFetch(guide,clamp(p,ivec2(0),textureSize(guide,0)-1),0);
+      return abs(a.w-b.w)>.035*abs(a.w)||dot(a.xyz,b.xyz)<.8;
+    }
     void main(){
       ivec2 p=ivec2(gl_FragCoord.xy);
       vec4 x=texelFetch(frame,p,0);
@@ -80,9 +84,15 @@ function progressiveGL(gl,trace){
       state.z=n;
       color+=x;
       if(options.y<=0.||mod(n,4.)!=0.)return;
-      float minimum=color.a>0.&&color.a<n?32.:texelFetch(guide,p,0).w>0.?options.z:display.x;
-      float limit=options.y*(.12+dot(color.rgb,vec3(1./(3.*n))));
-      if(n>=minimum&&state.y<limit*limit*n*(n-1.))state.x=0.;
+      vec4 g=texelFetch(guide,p,0);
+      float minimum=color.a>0.&&color.a<n?32.:g.w>0.?options.z:display.x;
+      float mean=dot(color.rgb,vec3(1./(3.*n)));
+      float limit=options.y*(.12+mean),budget=limit*limit*n*(n-1.);
+      if(n<minimum||state.y>=budget)return;
+      bool sensitive=g.w>0.?display.y>0.&&mean>.65:display.z>0.&&mean<.35;
+      bool edge=g.w>0.&&(discontinuity(g,p+ivec2(1,0))||discontinuity(g,p-ivec2(1,0))||
+        discontinuity(g,p+ivec2(0,1))||discontinuity(g,p-ivec2(0,1)));
+      if(state.y<budget*(edge?.45:sensitive?.65:1.))state.x=0.;
     }`)
   const reduce=pass(`
     void main(){
@@ -187,7 +197,7 @@ function progressiveGL(gl,trace){
     back.use(w,h)
     const opts=[n,adaptive?s.threshold:0,s.properties[1]>.6||s.properties[3]>.3?16:8,n>1?s.denoise:0]
     const floorMinimum=s.transport==='Global illumination'&&s.bounces?16:s.areaShadows?8:4
-    accumulate([...front.textures,...sample.textures],opts,[floorMinimum,0,0,0])
+    accumulate([...front.textures,...sample.textures],opts,[floorMinimum,s.reflection||0,s.areaShadows?1:0,0])
     if(from+rows<h){await glStripDone(gl);return {}}
     if(adaptive&&n%4===0){
       const x=Math.ceil(w/16),y=Math.ceil(h/16)

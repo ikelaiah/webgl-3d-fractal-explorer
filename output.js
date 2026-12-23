@@ -291,7 +291,7 @@ function createOutput(){
     const {s,top,exporting}=state
     // Halo width includes both bright-pass kernels and the denoiser.
     const r=s.bloom&&!s.layer?Math.max(2,Math.round(s.h*.013)):0
-    const pad=r+Math.ceil(r/2)+(s.denoise?1:0)+(s.fringe?2:0)
+    const pad=r+Math.ceil(r/2)+(s.denoise?1:0)+(s.fringe?2:0)+(s.adaptive?1:0)
     state.bottom=exporting?Math.min(top+Math.max(256,2*pad),s.h):s.h
     state.from=Math.max(0,top-pad);state.to=Math.min(s.h,state.bottom+pad)
     state.pass=0
@@ -305,7 +305,7 @@ function createOutput(){
     sample(state)
   }
   async function lightMap(state,s){
-    const frame={...s,refH:640}
+    const frame={...s,refH:[11,15,17].includes(s.kind)?s.refH:640}
     if(!localOnly){
       const url=URL.createObjectURL(workerSource())
       let worker
@@ -467,6 +467,7 @@ function createOutput(){
     if(!job&&!active&&latest!==current&&!current?.cached)request()
   }
   function open(){
+    explorer.cancel()
     clearTimeout(refineTimer)
     cameraPath.stop()
     offline.selectedIndex=0

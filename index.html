@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Forma — 3D Fractal Explorer</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=070">
+<link rel="stylesheet" href="style.css?v=080">
 <header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
 <button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
 </div><nav>
@@ -54,6 +54,13 @@
 <div class="line variation"><label for="variant">Variation</label><select id="variant"></select>
 <button id="starVariant" aria-label="Favourite variation">☆</button></div>
 <div id="variations" role="group" aria-label="Variations"></div>
+<details id="exploration" class="adjust">
+<summary>Guided flight</summary>
+<label class="line variation">Route<select id="destination"></select></label>
+<button class="action" id="fly">Start flight</button>
+<p class="note" id="flightStatus" role="status"></p>
+<button class="action" id="saveFlight" hidden>Use as Studio camera path</button>
+</details>
 <div id="ranges"></div>
 <div class="line seed"><label for="shapeSeed">Seed</label><input type="number" required id="shapeSeed" min="0" max="4294967295" value="42"><button id="generateShape">Generate</button></div>
 <label class="line"><i data-icon="rotate"></i>Auto-rotate<input type="checkbox" id="spin"></label>
@@ -175,6 +182,8 @@
 <canvas id="testView" width="256" height="144" hidden></canvas>
 <button class="action" id="runTest">Test selected engine</button>
 <div class="note" id="testStatus" role="status"></div><div class="note" id="scores"></div>
+<div class="note" id="runComparison" role="status"></div>
+<div class="line pathActions"><button id="pinRun" disabled>Save baseline</button><button id="clearRun" disabled>Clear baseline</button></div>
 </details>
 <div id="cadence" hidden>
 <label class="line">Profile<select id="profile"><option>Battery saver</option><option selected>Balanced</option><option>Performance</option><option>Quality</option><option>Native</option><option>Custom</option></select></label>
@@ -201,7 +210,7 @@
 <button class="action" id="drawRegion">Select render region</button>
 <button class="action" id="zoomRegion" hidden>Inspect region at full size</button>
 <button class="action" id="clearRegion" hidden>Clear region</button>
-<p class="note">Time limit applies to the viewport. Zero means unlimited. Advanced effects and deep zoom use CPU workers.</p></div>
+<p class="note">Time limit applies to the viewport. Zero means unlimited. Advanced effects and deep zoom may use CPU workers.</p></div>
 </dialog>
 <dialog id="library" class="lab">
 <form method="dialog"><button data-icon="close" title="Close library"></button></form>
@@ -219,6 +228,6 @@
 <div id="split"><img id="after" alt="After"><img id="before" alt="Before"><i></i></div>
 <input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
 </dialog>
-<script src="formats.js?v=070"></script><script src="sampling.js?v=070"></script><script src="cadence.js?v=070"></script><script src="realtime.js?v=070"></script><script src="lab.js?v=070"></script><script src="library.js?v=070"></script>
-<script src="studio.js?v=070"></script><script src="controls.js?v=070"></script><script src="camera.js?v=070"></script><script src="video.js?v=070"></script><script src="output.js?v=070"></script><script src="render.js?v=070"></script><script src="progressive.js?v=070"></script><script src="gpu.js?v=070"></script><script src="motion.js?v=070"></script><script src="navigation.js?v=070"></script><script src="kernel.js?v=070"></script><script src="accelerate.js?v=070"></script><script src="presentation.js?v=070"></script><script src="graphics.js?v=070"></script><script src="catalog.js?v=070"></script><script src="benchmark.js?v=070"></script><script src="photography.js?v=070"></script><script src="gallery.js?v=070"></script><script src="app.js?v=070"></script>
+<script src="formats.js?v=080"></script><script src="sampling.js?v=080"></script><script src="cadence.js?v=080"></script><script src="realtime.js?v=080"></script><script src="lab.js?v=080"></script><script src="library.js?v=080"></script>
+<script src="studio.js?v=080"></script><script src="controls.js?v=080"></script><script src="camera.js?v=080"></script><script src="video.js?v=080"></script><script src="output.js?v=080"></script><script src="render.js?v=080"></script><script src="progressive.js?v=080"></script><script src="gpu.js?v=080"></script><script src="motion.js?v=080"></script><script src="navigation.js?v=080"></script><script src="kernel.js?v=080"></script><script src="accelerate.js?v=080"></script><script src="presentation.js?v=080"></script><script src="graphics.js?v=080"></script><script src="catalog.js?v=080"></script><script src="benchmark.js?v=080"></script><script src="photography.js?v=080"></script><script src="gallery.js?v=080"></script><script src="explore.js?v=080"></script><script src="app.js?v=080"></script>
 </html>

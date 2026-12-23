@@ -30,6 +30,23 @@ Once you stop, Studio leaves motion history behind. In progressive renders it av
 
 **Try it yourself.** Run **Studio → Render → Studio benchmark & profiler** and compare **displayed FPS** with **fresh FPS**. The first counts screen updates. The second counts completed tracing passes, which can reuse samples. See [Rendering](#rendering) for benchmark results and [Windows Studio motion](#windows-studio-motion) for preview settings.
 
+## Forma v0.8.0
+
+Open **Shape → Guided flight** and choose **Find detail**. On the Mandelbulb, watch the camera follow successive ridges. Then try **Landmark tour** on Cantor dust to move between clusters of smaller cubes. Guided flight works in Normal and Studio.
+
+- **Find detail** starts at your current view. A temporary background worker traces candidate rays, scores changes in depth and tries another direction when a gap opens. It plans up to **10,000×** and can end earlier if it loses the surface. If browser policy blocks workers, ordinary Auto-zoom remains available.
+- **Landmark tour** visits two locations from the family’s home view. Each of the 19 families has two named starting points. Pick either name for a one-way flight. Forma looks for a surface near that point on the active variation.
+- **Steering** uses the arrow keys to turn the remaining camera path. Drag, scroll or choose **Stop flight** to take over. The Auto-zoom speed selector sets the time per segment when planning, with a 60-second cap on the whole path.
+- **Use as Studio camera path** copies the planned route, including steering edits, to the animation editor. If a path exists, the button reads **Replace Studio camera path**. Previewing a flight leaves that path intact. Choose **Export animation** to render WebM or APNG. Switching from Normal to Studio applies the Studio lens and lighting, which may change the framing.
+
+Cantor dust and the two golden-ratio polyhedral clusters now blend their last subdivision into view. At high output resolutions, they can add more detail as you zoom. The renderer uses the final pixel scale so a change in preview resolution alone cannot change the geometry. In Studio, adaptive sampling applies a tighter variance test at depth and normal boundaries, in dark areas under area lights and on bright reflective surfaces. The selected sample ceiling still applies.
+
+### Compare versions on your device
+
+Open **Studio → Render → Studio benchmark & profiler**. Run **Test selected engine**, then choose **Save baseline**. Test again after an update with the same device, browser and engine. The baseline stays in this browser’s local storage on the same origin until you replace or clear it. Separately downloaded files may have separate storage.
+
+Forma flags a drop of more than 5% in displayed or fresh FPS, or an increase of more than 5% in first-preview time, still time or reported JavaScript heap size. The heap reading is approximate when available and excludes GPU memory. A mean absolute RGB change above 1 on a 0–255 scale in the 32 × 18 still thumbnail also prompts review. Repeat a flagged run under similar conditions. Background activity, shader compilation and garbage collection can affect the results.
+
 ## Forma v0.7.0
 
 Try **Shape → Architecture → Cantor dust**. Double-click a corner of a cube and zoom towards the smaller cubes inside it. Then try the tips of the **Icosahedral** and **Dodecahedral** clusters, or follow a gap between two spheres in the **Apollonian gasket**. The centre of a large sphere stays smooth. The smaller spheres grow in the gaps.
@@ -69,7 +86,7 @@ For a first look, select **Studio → Lighting → Scene → Porcelain Gallery**
 | Midnight Chrome | Polished chrome | Strip lights against black |
 | Fine Art Sculpture | Black marble | Golden hour lighting on a pedestal |
 
-**Render → Studio benchmark & profiler** compares engines on the same 256 × 144 Mandelbulb. Test one engine at a time with the tab visible and any current render finished. It measures first preview including startup, an orbit and zoom over 3.2 seconds, and a four-sample still. Displayed FPS counts canvas updates. Fresh FPS counts completed traces, which can include reused samples. WebGL 2 can show intermediate camera poses and reports GPU time when the driver provides timer queries. The results stay in the tab.
+**Render → Studio benchmark & profiler** compares engines on the same 256 × 144 Mandelbulb. Test one engine at a time with the tab visible and any current render finished. It measures first preview including startup, an orbit and zoom over 3.2 seconds, and a four-sample still. Displayed FPS counts canvas updates. Fresh FPS counts completed traces, which can include reused samples. WebGL 2 can show intermediate camera poses and reports GPU time when the driver provides timer queries. Results stay in the tab unless you save a local baseline.
 
 The profiler shows median and 95th percentile latency plus observation counts. Trace round trip includes worker communication. Presentation measures bitmap delivery and drawing. Frame interval measures time between displayed updates. Still pass includes sample readback. These measurements can overlap. GPU timer queries can arrive late or be unavailable. Compare runs on the same device, with hardware acceleration enabled and the same engine selected.
 
@@ -82,7 +99,7 @@ The Apollonian gasket keeps its white porcelain preset in either mode.
 ## Getting started
 
 - **Online** — Open the [live app](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) in a current desktop or mobile browser.
-- **Offline v0.7.0** — From the repository root, run `node tools/standalone.cjs Forma.html` and open the generated file.
+- **Offline v0.8.0** — From the repository root, run `node tools/standalone.cjs Forma.html` and open the generated file.
 - **Offline v0.2.1** — On the [v0.2.1 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.1), choose **Source code (zip)** under **Assets**. Extract [`Forma.html`](https://github.com/ikelaiah/webgl-3d-fractal-explorer/blob/v0.2.1/Forma.html) and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
 - **From source** — Clone the repository or extract the source ZIP, then open `index.html` from the repository root. Keep the accompanying files and folders together. No package installation, build step or server is required.
 
@@ -249,9 +266,9 @@ Press **S** to switch between Normal and Studio for any shape. Use **Variation**
 | Cantor dust | Separated corner copies with selectable solid shapes | Separation | Cubes, Spheres, Octahedra, Dense grid, Rotated dust |
 | Kaleidoscopic IFS | Repeated mirror folds in a dihedral wedge | Fold scale | Fivefold, Triangular, Sixfold, Twisted mirror, Eightfold |
 
-For Cantor dust and the two polyhedral clusters, the renderer adds one subdivision whenever magnification grows by the shape’s fold scale. The default Cantor dust scale is 2.72, so zooming from 1× to 10,000× increases the depth from 3 to 12 levels. Adjusting **Separation** or **Fold scale** changes that spacing. The renderer evaluates only the local sequence of folds. It never needs to create every cube or polyhedron in memory.
+At standard resolution, Cantor dust and the two polyhedral clusters add one subdivision whenever magnification grows by the shape’s fold scale. The default Cantor dust scale is 2.72, so zooming from 1× to 10,000× increases the depth from 3 to 12 levels. Adjusting **Separation** or **Fold scale** changes that spacing. The renderer evaluates only the local sequence of folds. It never needs to create every cube or polyhedron in memory.
 
-These are finite renderings. New levels appear in steps and individual facets can stay flat. **Pyramid peaks** in the 3D Koch snowflake uses a separate, slower progression to keep the peaks visible.
+These are finite renderings. Some families add levels in steps and individual facets can stay flat. **Pyramid peaks** in the 3D Koch snowflake uses a separate, slower progression to keep the peaks visible.
 
 A ray through an opening can miss the surface. Double-click a visible edge to focus on it.
 
@@ -301,12 +318,12 @@ In the [single-threaded CPU benchmark](tests/benchmark.cjs), Forma rendered a wh
 
 | Sampling | Pixel samples traced | Median time over three runs |
 | --- | ---: | ---: |
-| Fixed | 150,528 | 569 ms |
-| Adaptive | 85,400 | 465 ms |
+| Fixed | 150,528 | 571 ms |
+| Adaptive | 85,432 | 463 ms |
 
-That scene used **43% fewer pixel samples** and took **18% less time**. After denoising and display processing, the mean absolute difference was **0.071 per RGB channel** on a 0–255 scale. This measures the average across the image. Individual pixels can differ more.
+That scene used **43% fewer pixel samples** and took **19% less time**. After denoising and display processing, the mean absolute difference was **0.070 per RGB channel** on a 0–255 scale. This measures the average across the image. Individual pixels can differ more.
 
-Reproduce the comparison with `node tests/benchmark.cjs --compare-sampling`. These v0.7.0 timings come from one Linux machine running Node.js 24.22.3. Savings depend on the scene and hardware. Use the in-app profiler to measure interactive GPU performance.
+Reproduce the comparison with `node tests/benchmark.cjs --compare-sampling`. These v0.8.0 timings come from one Linux machine running Node.js 24.22.3. Savings depend on the scene and hardware. Use the in-app profiler to measure interactive GPU performance.
 
 ### Engine selection
 
@@ -318,11 +335,11 @@ Reproduce the comparison with `node tests/benchmark.cjs --compare-sampling`. The
 Studio previews and final renders can use different engines. Outside Windows, WebGL 2 can draw a preview while a WebGPU pipeline compiles. On Windows, WebGPU is available by explicit selection in **Studio → Render → Engine**.
 
 - **GPU support** covers procedural Studio lighting with a seamless floor. Auto prefers WebGL 2 for photographic lights, physical transport, AgX, HDR panoramas, transparent finishes, custom floors, pedestals, diffusion and traced reflections. WebGL 2 requires floating-point filtering for HDR maps. It caches the reflection mipmaps, diffuse irradiance and importance distribution. Explicit WebGPU selection can fall back to CPU for the extended features. Walls, surface imperfections, anisotropy, thin film, glass with caustics, haze and diagnostic layers can also switch rendering to CPU. GPU and CPU shading can differ.
-- **Ray marching** uses nested bounds on the classic untwisted Menger sponge to reject empty tunnels. WebGL 2 also groups the larger Apollonian gasket spheres into bounded clusters. Several families can skip a whole shadow ray when a conservative distance bound proves the path is clear.
+- **Ray marching** uses nested bounds on the classic untwisted Menger sponge to reject empty tunnels. CPU and WebGL 2 Studio rays can skip empty gaps between the first eight cubes in default Cantor dust. WebGL 2 also groups the larger Apollonian gasket spheres into bounded clusters. Several families can skip a whole shadow ray when a conservative distance bound proves the path is clear.
 - **Auto GPU calibration** in **Studio → Render** adjusts WebGL 2 motion previews in bounded steps using the median of five timings. It combines GPU time with elapsed time when timer queries are available. The browser remembers up to 48 local settings for a week. Choose **Reset calibration** to clear them or turn calibration off for standard sizing. The renderer reuses recently compiled programs and checks for shader completion asynchronously on supported worker contexts.
 - **GPU accumulation** is opt-in under **Render**. It keeps linear samples and convergence on WebGL 2 for eligible full viewport renders with at least eight samples and 65,536 pixels. The upper bound is 1.6 million pixels, or 640,000 when the browser reports 4 GB of device memory or less. Progress previews use GPU filtering, bloom and tone mapping. With denoising enabled, WebGL 2 also filters final frames up to one million pixels using the same depth, normal, alpha and color tests as the CPU filter. Larger frames retain CPU filtering. Final pixels use the full display transform after asynchronous readback. Time limits, regions, AgX, film grain, chromatic aberration and exports use the strip accumulator. Disable GPU accumulation to save graphics memory or if a driver performs better with strips.
 - **Workload** adjusts CPU concurrency or GPU strip size and pacing. Battery saver caps the workload at 45%. The slider does not measure GPU utilization.
-- **Deep zoom** uses double-precision CPU calculations at 800× and above. Studio can switch earlier when the camera is very close. The zoom control reaches 100,000,000×. Visible detail depends on the formula, iteration count and chosen surface.
+- **Deep zoom** generally switches to double-precision CPU calculations at 800×. Studio can switch earlier when the camera is very close. The default, untwisted Menger sponge, Sierpinski, Octahedron, Dodecahedral, Icosahedral and Cantor dust formulas can stay on the GPU up to 4,096× when the estimated world-space pixel size is large enough for the shader’s precision. The limit depends on camera distance, lens and output resolution. Motion-blurred paths retain the conservative CPU cutoff. The zoom control reaches 100,000,000×. Visible detail depends on the formula, iteration count and chosen surface.
 - **Motion** can temporarily soften detail. During perspective navigation the CPU projects recent surface samples from stored ray depths. New samples fill gaps. Adaptive motion previews omit lens sampling and indirect bounces. Pause to refine the view.
 - **Studio shading** uses a GGX microfacet model, Schlick Fresnel, Smith masking and linear accumulation before denoising, bloom, tone mapping and display gamma. HDR lighting combines environment and cosine sampling. Glass and caustics use approximate thickness and light transport, which can produce noise or light leaks in complex geometry.
 
@@ -367,6 +384,8 @@ Run the rendering checks with Node.js 20 or later.
 node --test tests/*.test.cjs
 node tests/benchmark.cjs --gallery --compare-sampling
 ~~~
+
+Run `node --test tests/flight.test.cjs` for the [guided-flight audit](tests/flight.test.cjs). It checks both landmarks for each family and samples the interpolated flight for all 95 variations at 10×, 100×, 1,000× and 10,000×. The 760 CPU depth maps across Normal and Studio test for finite values, visible surfaces and depth changes or silhouettes at a fixed reference resolution. This covers one route per default variation. A silhouette alone can satisfy the depth-change test, so the audit cannot establish mathematical self-similarity.
 
 For the [deep-zoom regression suite](tests/deep-zoom.test.cjs) alone, run `node --test tests/deep-zoom.test.cjs`. It checks the four rebuilt families at 10×, 100×, 1,000× and 10,000×. Each folded shape must reveal new surface relief and reproduce its corner at the expected scale. The gasket tests predict the positions and radii of tangent spheres independently, then verify the actual ray hits.
 

@@ -107,6 +107,26 @@ def exercise(browser, url, folder):
       }finally{worker.terminate();URL.revokeObjectURL(url)}
     }""")
     print('Spectral photon worker passed')
+    page.evaluate("""()=>{
+        choose(0);setStudio(false)
+        $('#destination').value='guide';$('#fly').click()
+    }""")
+    page.wait_for_function('()=>explorer.flying&&zoom>1')
+    page.evaluate('()=>{orbit(.1,0)}')
+    assert page.evaluate('explorer.flying')
+    page.evaluate('()=>magnify(1.1)')
+    assert page.evaluate('!explorer.flying&&cameraPath.length===2')
+    page.evaluate("""()=>{
+        reset();setStudio(true)
+        $('#destination').value='tour';$('#fly').click()
+    }""")
+    page.wait_for_function('()=>explorer.flying&&zoom>1')
+    page.evaluate("()=>$('#saveFlight').click()")
+    assert page.evaluate("""()=>!explorer.flying&&studio&&cameraPath.length>=5&&
+       cameraPath.pose(1).zoom===1&&$('#cameraPath').open""")
+    page.evaluate("()=>{$('#fly').click();choose(1);request()}")
+    assert page.evaluate("!explorer.flying&&$('#saveFlight').hidden&&!$('#destination').disabled")
+    print('Guided zoom, manual steering, camera path transfer and cancellation passed')
     assert not errors, errors
     page.close()
 

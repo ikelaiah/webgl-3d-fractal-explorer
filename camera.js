@@ -67,15 +67,17 @@ function createCameraPath(){
     start=null
     play.textContent='Play'
   }
-  function set(t){
-    const p=pose(t)
+  function applyPose(p,lens=true){
     if(!p)return
     spin.checked=false
     if(autoZoom)setAuto(false)
     center=p.center.slice();historyStack=[];focusPoint=null
     targetYaw=yaw=p.yaw;targetPitch=pitch=p.pitch
     targetZoom=zoom=p.zoom;distance=p.distance
-    editor.setLens(p)
+    if(lens)editor.setLens(p)
+  }
+  function set(t){
+    applyPose(pose(t))
     slider.value=Math.round(t*1000)
     $('#playhead').value=(t*duration.value).toFixed(2)+' s'
   }
@@ -83,6 +85,7 @@ function createCameraPath(){
   function refresh(){
     stop()
     list.replaceChildren()
+    $('#saveFlight').textContent=keys.length?'Replace Studio camera path':'Use as Studio camera path'
     const ready=keys.length>=2
     slider.disabled=play.disabled=$('#exportPath').disabled=!ready
     $('#addKey').disabled=keys.length>=64
@@ -124,7 +127,7 @@ function createCameraPath(){
     if(t===1)stop()
   }
   refresh()
-  return {advance,stop,pose,get run(){return run},get playing(){return start!==null},get length(){return keys.length},
+  return {advance,stop,pose,capture,applyPose,get run(){return run},get playing(){return start!==null},get length(){return keys.length},
     get seconds(){return +duration.value},snapshot:()=>keys.slice(),
     restore(arr){validateCameraPath(arr);keys=arr.slice();slider.value=0;refresh()}}
 }

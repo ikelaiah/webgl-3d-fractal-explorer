@@ -106,7 +106,11 @@ def exercise(browser, url):
     page.wait_for_function("()=>$('#runTest').textContent==='Test selected engine'", timeout=35000)
     report = page.locator('#scores').text_content()
     assert 'Trace round trip' in report and 'Median / p95' in report and 'Still pass' in report, report
-    print('WebGL profiler passed')
+    page.click('#pinRun')
+    assert 'Mean RGB change  0.00 / 255' in page.locator('#runComparison').text_content()
+    page.click('#clearRun')
+    assert page.locator('#clearRun').is_disabled()
+    print('WebGL profiler and saved baseline passed')
     page.evaluate("()=>$('#renderPanel').close()")
     settle()
 
@@ -160,6 +164,32 @@ def exercise(browser, url):
                 }
                 if(!deep.every(Number.isFinite)||changed<100||matched<500)
                   throw Error('GPU zoom detail '+kind+' changed '+changed+' matched '+matched)
+              }
+              if([11,15,17].includes(kind)){
+                // Exercise the actual shader inside a fractional fold
+                // transition and above the previous 800x CPU cutoff.
+                const anchor=kind===15?[1/1.57,1.618033989/1.57,0]:Array(3).fill(1/(kind===11?1.29:1.17))
+                const forward=anchor.map(v=>-v/Math.hypot(...anchor))
+                const [x,y,z]=forward,n=Math.hypot(x,z)
+                const k=kind===11?3.12:kind===15?2.63:2.72
+                for(const zoom of [k**.375,1000]){
+                  const distance=2/zoom
+                  const pose={...s,distance,forward,eye:add(anchor,forward,-distance),lift:0,
+                    right:[-z/n,0,x/n],up:[-x*y/n,n,-z*y/n],scale:1,
+                    iterations:14+Math.floor(Math.log2(zoom)),magnification:zoom}
+                  if(!gpuPrecisionSafe(pose))throw Error('Precision guard rejected '+kind)
+                  const [,guide]=await engine.sample(pose,0,s.h)
+                  const cpu=new Float32Array(s.w*s.h)
+                  renderer(pose).linearTile(0,s.h,cpu)
+                  let visible=0,matched=0
+                  for(let i=0;i<cpu.length;i++){
+                    if(cpu[i]<=0||cpu[i]>distance*2)continue
+                    visible++
+                    if(Math.abs(guide[4*i+3]-cpu[i])<.025*distance)matched++
+                  }
+                  if(!guide.every(Number.isFinite)||visible<150||matched<.92*visible)
+                    throw Error('GPU fold mismatch '+kind+' at '+zoom+' '+matched+'/'+visible)
+                }
               }
               const frame={...s,resident:true,preview:true}
               for(let y=0;y<s.h;y+=9)await engine.sample(frame,y,Math.min(9,s.h-y))

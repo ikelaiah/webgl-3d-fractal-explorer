@@ -12,6 +12,7 @@ function profileSummary(stages){
 // Isolated benchmark. Never switch the user's device or replace a scene.
 // Keep the same camera path, lights and pixel count for each measured run.
 function createBenchmark(){
+  const dashboard=createDashboard()
   const button=$('#runTest'),canvas=$('#testView'),status=$('#testStatus'),scores=new Map()
   const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height
   let running
@@ -128,13 +129,15 @@ function createBenchmark(){
       for(let i=0;i<sum.length;i++)sum[i]+=data[i]
     }
     paint(still,sum)
+    const elapsed=now()-end
     const label=mode+(device?' · '+device.device:' · '+task.workers.length+' workers')
     const timing=profileSummary({'Trace round trip':trace,'GPU trace':timings,'Presentation':present,
       'Frame interval':intervals,'Still pass':passes})
     const reuseLabel=reuse.length?'\nGeometry reused '+Math.round(100*reuse.reduce((a,b)=>a+b)/reuse.length)+'%':''
     scores.set(mode,label+'\n'+(shown/seconds).toFixed(1)+' displayed FPS · '+(fresh/seconds).toFixed(1)+
-      ' fresh FPS\nFirst preview '+Math.round(first)+' ms · still '+Math.round(now()-end)+' ms'+reuseLabel+
+      ' fresh FPS\nFirst preview '+Math.round(first)+' ms · still '+Math.round(elapsed)+' ms'+reuseLabel+
       '\nMedian / p95 (observations)\n'+timing+(gl&&!timings.length?'\nGPU timer unavailable':''))
+    dashboard(canvas,{label,fresh:fresh/seconds,display:shown/seconds,first,still:elapsed})
     $('#scores').textContent=[...scores.values()].join('\n\n')
   }
   button.onclick=async()=>{
@@ -156,5 +159,67 @@ function createBenchmark(){
       stop()
       status.textContent=notes.join('\n')
     }
+  }
+}
+
+// Compare only like-for-like runs. Persist the reference on explicit
+// request, without sending adapter names or image data off the device.
+function compareRun(base,run){
+  if(!base||base.label!==run.label||base.protocol!==run.protocol)return []
+  const rows=[]
+  for(const [key,name,direction] of [
+    ['fresh','Fresh FPS',-1],['display','Displayed FPS',-1],['first','First preview',1],
+    ['still','Still time',1],['heap','JS heap',1]]){
+    if(!(base[key]>0&&run[key]>0))continue
+    const change=100*(run[key]/base[key]-1)
+    rows.push({name,value:(change>0?'+':'')+change.toFixed(1)+'%',alert:change*direction>5.00001})
+  }
+  if(run.rgb.length&&base.rgb?.length===run.rgb.length){
+    const error=run.rgb.reduce((sum,x,i)=>sum+Math.abs(x-base.rgb[i]),0)/run.rgb.length
+    rows.push({name:'Mean RGB change',value:error.toFixed(2)+' / 255',alert:error>1})
+  }
+  return rows
+}
+
+function createDashboard(){
+  const key='forma.benchmark.reference',panel=$('#runComparison'),pin=$('#pinRun'),clear=$('#clearRun')
+  let base,run
+  try{base=JSON.parse(localStorage.getItem(key))}catch{}
+  function show(){
+    pin.disabled=!run
+    clear.disabled=!base
+    pin.textContent=base?'Replace baseline':'Save baseline'
+    panel.replaceChildren()
+    const line=(text,warn=false)=>{
+      const el=document.createElement('div')
+      if(warn)el.className='warning'
+      el.textContent=text
+      panel.append(el)
+    }
+    if(run)line('v'+run.version+' · '+(run.heap?'JS heap '+(run.heap/1048576).toFixed(1)+' MiB':'JS heap unavailable'))
+    if(!base){line('Save a run on this device to compare future versions.');return}
+    line('Baseline v'+base.version+' · '+base.label)
+    if(!run)return
+    const rows=compareRun(base,run)
+    if(!rows.length){line('Use the same engine and adapter or worker count to compare.');return}
+    for(const row of rows)line(row.name+'  '+row.value+(row.alert?' · Review':''),row.alert)
+  }
+  pin.onclick=()=>{
+    try{localStorage.setItem(key,JSON.stringify(run));base=run;show()}
+    catch{panel.textContent='Browser storage unavailable. Could not save baseline.'}
+  }
+  clear.onclick=()=>{
+    try{localStorage.removeItem(key);base=null;show()}
+    catch{panel.textContent='Could not clear browser storage.'}
+  }
+  show()
+  return (canvas,metrics)=>{
+    const thumb=document.createElement('canvas')
+    thumb.width=32;thumb.height=18
+    const ctx=thumb.getContext('2d')
+    ctx.drawImage(canvas,0,0,32,18)
+    const rgb=Array.from(ctx.getImageData(0,0,32,18).data).filter((_,i)=>i%4!==3)
+    run={protocol:1,version:'0.8.0',...metrics,rgb,heap:performance.memory?.usedJSHeapSize}
+    show()
   }
 }

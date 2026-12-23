@@ -19,11 +19,12 @@ let variant=0,targetYaw,targetPitch,targetZoom
 const policy=rendererPolicy(navigator,location.search)
 const view=$('#view'),ctx=view.getContext('2d',{willReadFrequently:policy.windows}),spin=$('#spin'),engine=$('#engine')
 const auto=$('#auto'),speed=$('#speed')
-let autoZoom=false,studio=false
+let autoZoom=false,studio=false,explorer
 const maxZoom=1e8
 const makeCanvas=()=>document.createElement('canvas')
 let kind=0,theme=0,yaw,pitch,center,distance,zoom,historyStack
 function home(){
+  explorer?.refresh()
   if(autoZoom)setAuto(false)
   targetYaw=yaw=shapes[kind].yaw
   targetPitch=pitch=shapes[kind].pitch
@@ -225,7 +226,9 @@ function scene(){
   const compact=view.clientHeight<560
   const width=shapes[kind].width
   const shift=(studio ? .078 : 0)+(compact ? .045 : 0)
-  return {studio,material,...lighting,magnification:zoom,lift:shift/zoom,key:[studio,kind,variant,twist.value,power.value,detail.value,light.value,material,theme,JSON.stringify(lighting)].join('/'),variant,julia:julias[variant],twist:+twist.value*Math.PI/180,forward,right,up,distance,eye:add(center,forward,-distance),kind,power:+power.value,iterations:+detail.value+Math.floor(Math.log2(zoom)*(kind===0?2:1)),
+  const pixels=policy.windows?1600000:3500000
+  const refH=Math.max(1,Math.round(Math.min(view.clientHeight*devicePixelRatio,Math.sqrt(pixels/aspect))))
+  return {studio,material,...lighting,refH,magnification:zoom,lift:shift/zoom,key:[studio,kind,variant,twist.value,power.value,detail.value,light.value,material,theme,JSON.stringify(lighting)].join('/'),variant,julia:julias[variant],twist:+twist.value*Math.PI/180,forward,right,up,distance,eye:add(center,forward,-distance),kind,power:+power.value,iterations:+detail.value+Math.floor(Math.log2(zoom)*(kind===0?2:1)),
     scale:Math.max(studio?1.12:.87,Math.min(1.36,(studio?570:480)/view.clientHeight),width,width/aspect)*(studio?32/lighting.focal:1),light:light.value/100,
     palette:themes[theme].slice(1).map(c=>c.slice(1).match(/../g).map(v=>parseInt(v,16)))}
 }
@@ -562,6 +565,7 @@ function motionFor(s){
 }
 const library=createLibrary()
 const output=createOutput()
+explorer=createExplorer()
 let cpuPixels=policy.windows?8192:16000,gpuPixels=650000,phase=0
 let localOnly=false,previewRate=100
 const refine=$('#refine')
@@ -769,7 +773,7 @@ function schedule(){
   if(!frame)frame=requestAnimationFrame(tick)
 }
 function moving(){
-  return cameraPath.playing||autoZoom||spin.checked||targetYaw!==yaw||targetPitch!==pitch||targetZoom!==zoom
+  return explorer.flying||cameraPath.playing||autoZoom||spin.checked||targetYaw!==yaw||targetPitch!==pitch||targetZoom!==zoom
 }
 function adaptiveStudio(s){
   return s.studio&&!$('#quality').selectedIndex&&!lab.region&&
@@ -841,6 +845,7 @@ function tick(now){
   lastTick=now
   const blend=1-Math.exp(-dt/85)
   const ease=(a,b)=>Math.abs(b-a)<.0001?b:a+(b-a)*blend
+  explorer.advance(now)
   if(cameraPath.playing)cameraPath.advance(now)
   if(spin.checked)targetYaw+=dt*.00024
   yaw=ease(yaw,targetYaw);pitch=ease(pitch,targetPitch)
@@ -865,9 +870,10 @@ function draw(preview,intermediate=false,fullDetail=false,now=performance.now())
   if(preview&&output.reuse(s,w,h))return true
   if(preview)photo.clearOverlay()
   const previewGL=!policy.windows&&(s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)))
-  const windowsGPU=policy.windows&&!policy.forcedCPU&&!studio&&!manual&&zoom<800
+  const precise=gpuPrecisionSafe(s)
+  const windowsGPU=policy.windows&&!policy.forcedCPU&&!studio&&!manual&&precise
   const studioGPU=policy.windows&&studio&&(preview||intermediate)&&lab.hardware.supports(s)
-  const useGPU=windowsGPU||studioGPU||gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:((preview||intermediate)&&previewGL&&s.placement!=='Wall mounted'&&!s.imperfection&&!s.anisotropy&&!s.film&&!s.fog&&!(s.properties[3]>.01&&s.caustics)))
+  const useGPU=windowsGPU||studioGPU||gpu&&!driverBlocked&&precise&&(!studio?!manual:((preview||intermediate)&&previewGL&&s.placement!=='Wall mounted'&&!s.imperfection&&!s.anisotropy&&!s.film&&!s.fog&&!(s.properties[3]>.01&&s.caustics)))
   const full=Math.min(devicePixelRatio,Math.sqrt((useGPU&&!policy.windows?3500000:1600000)/(w*h)))
   const adaptive=policy.windows&&!useGPU&&!fullDetail&&(!studio||adaptiveStudio(s))
   let settled=adaptive?interactiveBudget(previewRate,studio):Infinity
@@ -955,6 +961,7 @@ function draw(preview,intermediate=false,fullDetail=false,now=performance.now())
   }
 }
 function request(keepOpening=false){
+  explorer?.cancel()
   if(cameraPath.playing)cameraPath.stop()
   if(output.exporting)return
   clearTimeout(refineTimer)
@@ -1100,6 +1107,7 @@ const pointers=new Map()
 let pinch
 view.oncontextmenu=e=>e.preventDefault()
 view.onpointerdown=e=>{
+  explorer.cancel()
   if(editor.focusAt(e)){e.preventDefault();return}
   view.setPointerCapture(e.pointerId);pointers.set(e.pointerId,e)
 }
@@ -1113,6 +1121,7 @@ window.addEventListener('blur',()=>{
   for(const pointer of pointers.values())endGesture(pointer)
 })
 function orbit(x,y){
+  if(explorer.steer(x,y))return
   targetYaw-=x;targetPitch=Math.max(-1.56,Math.min(1.56,targetPitch+y));request()
 }
 view.onpointermove=e=>{

@@ -191,7 +191,12 @@ function foldDepth(s){
     kind===15?[2.63,2.98,2.38,2.62,2.63][variant]+.18*form:
     (variant===3?2.35:2.72)+.3*form
   const coarse=(kind===11&&variant===2)||(kind===15&&variant===3)
-  return Math.max(1,Math.floor(base/4+Math.log(z)/Math.log(k))-(coarse?1:0))
+  // Use the final image footprint, never the fluctuating motion resolution.
+  // Preserve the original minimum detail and ease in extra detail on zoom.
+  const density=Math.max(1,(s.refH||0)/(1080*(s.scale||1)))
+  const level=base/4+Math.log(z*Math.min(z,density))/Math.log(k)-(coarse?1:0)
+  const whole=Math.floor(level),t=Math.max(0,(level-whole-.75)*4)
+  return Math.max(1,whole+t*t*(3-2*t))
 }
 
 // Change the gasket only on the same octave boundaries as the scene's
@@ -205,7 +210,7 @@ function gasketLimit(s){
 function renderer(s) {
   const {studio,lift=0,variant,twist,julia,kind,power,eye,forward,right,up,scale,palette,light,w,h,refH=h,offsetX=0,offsetY=0,thumb}=s
   const {abs,min,max,sqrt,sin,cos,acos,atan2,pow,log,exp}=Math
-  const iterations=foldDepth(s)
+  const depth=foldDepth(s),iterations=Math.ceil(depth),fade=iterations-depth
   const look=appearance(s)
   const {finish,id,sharpness}=look
   const balls=kind===6?gasketSpheres(iterations,variant):null
@@ -227,10 +232,15 @@ function renderer(s) {
     if(s.sample)return sqrt(x*x+y*y+z*z)-1
     if(kind===15){
       const phi=1.618033989,k=[2.63,2.98,2.38,2.62,2.63][variant]+.18*form
+      let parent,prior
       a*=1.57;b*=1.57;c*=1.57;d=1.57
       for(let i=0;i<iterations;i++){
         if(a*a+b*b+c*c>15)break
         a=abs(a);b=abs(b);c=abs(c)
+        if(fade&&i===iterations-1){
+          parent=variant===2?(sqrt(a*a+b*b+c*c)-1.55)/d:(max(a+b+c,phi*a+b/phi,phi*b+c/phi,phi*c+a/phi)-phi-1)*.577350269/d
+          prior=trap
+        }
         const ab=a+phi*b,bc=b+phi*c,ca=c+phi*a
         trap=min(trap,.6*abs(a-b)+.4*c)
         const step=k-1
@@ -242,8 +252,10 @@ function renderer(s) {
         d*=k
       }
       a=abs(a);b=abs(b);c=abs(c)
-      if(variant===2)return (sqrt(a*a+b*b+c*c)-1.55)/d
-      return (max(a+b+c,phi*a+b/phi,phi*b+c/phi,phi*c+a/phi)-phi-1)*.577350269/d
+      const child=variant===2?(sqrt(a*a+b*b+c*c)-1.55)/d:(max(a+b+c,phi*a+b/phi,phi*b+c/phi,phi*c+a/phi)-phi-1)*.577350269/d
+      if(parent===undefined)return child
+      trap+=fade*(prior-trap)
+      return child+fade*(parent-child)
     }
     if(kind===16){
       // Alternate a box fold and sphere inversion with a spherical power.
@@ -270,16 +282,24 @@ function renderer(s) {
     }
     if(kind===17){
       const k=(variant===3?2.35:2.72)+.3*form
+      let parent,prior
       a*=1.17;b*=1.17;c*=1.17;d=1.17
       for(let i=0;i<iterations;i++){
-        a=k*abs(a)-(k-1);b=k*abs(b)-(k-1);c=k*abs(c)-(k-1)
+        a=abs(a);b=abs(b);c=abs(c)
+        if(fade&&i===iterations-1){
+          parent=variant===1?(sqrt(a*a+b*b+c*c)-1)/d:variant===2?(a+b+c-1.2)*.577350269/d:(max(a,b,c)-1)/d
+          prior=trap
+        }
+        a=k*a-(k-1);b=k*b-(k-1);c=k*c-(k-1)
         if(variant===4){t=a;a=.96*a-.28*b;b=.28*t+.96*b}
         d*=k
         trap=min(trap,.7*abs(a)+.3*abs(c))
       }
-      if(variant===1)return (sqrt(a*a+b*b+c*c)-1)/d
-      if(variant===2)return (abs(a)+abs(b)+abs(c)-1.2)*.577350269/d
-      return (max(abs(a),abs(b),abs(c))-1)/d
+      a=abs(a);b=abs(b);c=abs(c)
+      const child=variant===1?(sqrt(a*a+b*b+c*c)-1)/d:variant===2?(a+b+c-1.2)*.577350269/d:(max(a,b,c)-1)/d
+      if(parent===undefined)return child
+      trap+=fade*(prior-trap)
+      return child+fade*(parent-child)
     }
     if(kind===18){
       // Reflect into a dihedral wedge and fold about a tilted mirror.
@@ -390,10 +410,15 @@ function renderer(s) {
       // Choose the nearest of the twenty vertices by projection. Finish
       // with the twelve face planes so the last generation stays faceted.
       const phi=1.618033989,k=(variant===1?3.618033989:variant===3?2.72:3.12)+.2*form
+      let parent,prior
       a*=1.29;b*=1.29;c*=1.29;d=1.29
       for(let i=0;i<iterations;i++){
         if(a*a+b*b+c*c>14)break
         a=abs(a);b=abs(b);c=abs(c)
+        if(fade&&i===iterations-1){
+          parent=(max(phi*a+b,phi*b+c,phi*c+a)-phi-1)*.525731112/d
+          prior=trap
+        }
         const ab=a/phi+b*phi,bc=b/phi+c*phi,ca=c/phi+a*phi
         const best=max(ab,bc,ca)
         if(i<4)trap=min(trap,abs(best-a-b-c)+.5*c)
@@ -407,7 +432,10 @@ function renderer(s) {
         d*=k
       }
       a=abs(a);b=abs(b);c=abs(c)
-      return (max(phi*a+b,phi*b+c,phi*c+a)-phi-1)*.525731112/d
+      const child=(max(phi*a+b,phi*b+c,phi*c+a)-phi-1)*.525731112/d
+      if(parent===undefined)return child
+      trap+=fade*(prior-trap)
+      return child+fade*(parent-child)
     }
     if(kind===12){
       const unit=variant===1?1.1:variant===2?1.25:1.08
@@ -669,9 +697,12 @@ function renderer(s) {
   // cube or inside one of its three first-level tunnels. Keep the original
   // stepping sequence for every potential hit, including subpixel hits.
   const sponge=studio&&!form&&kind===1&&!variant&&!twist&&!s.sample
+  // Cantor dust removes a slab on EACH axis. Every descendant of a
+  // first-level cube lies inside it, including during a terminal blend.
+  const dust=studio&&!form&&kind===17&&!variant&&!twist&&!s.sample
   function emptySponge(o,dir,start,end){
     const pad=.000002+(end+.015*s.distance)*.46*scale/refH
-    const radius=.75+pad
+    const radius=(dust?1/1.17:.75)+pad,gap=(dust?(1-2/2.72)/1.17:.25)-pad
     for(let k=0;k<3;k++){
       const v=dir[k]
       if(abs(v)<1e-10){if(abs(o[k])>radius+1e-8)return true;continue}
@@ -680,8 +711,8 @@ function renderer(s) {
       if(start>end)return true
     }
     let inside=0
-    for(let k=0;k<3;k++)if(max(abs(o[k]+start*dir[k]),abs(o[k]+end*dir[k]))<.25-pad)inside++
-    return inside>=2
+    for(let k=0;k<3;k++)if(max(abs(o[k]+start*dir[k]),abs(o[k]+end*dir[k]))<gap)inside++
+    return inside>=(dust?1:2)
   }
   let clearance
   function trace(dir,picking=false,origin=eye,end=8){
@@ -694,7 +725,7 @@ function renderer(s) {
       const half=sqrt(disc)
       t=max(0,-projection-half)
       end=min(end,half-projection)
-      if(t>end||sponge&&emptySponge(origin,dir,t,end))return
+      if(t>end||(sponge||dust)&&emptySponge(origin,dir,t,end))return
     }
     for(let i=0;i<(picking?450:180);i++){
       let x=origin[0]+t*dir[0],y=origin[1]+t*dir[1],z=origin[2]+t*dir[2]
@@ -851,7 +882,7 @@ function renderer(s) {
     }
     return pixels
   }
-  return {tile,pick:(u,v)=>trace(ray(u,v),true)?.slice(0,3)}
+  return {tile,pick:(u,v,precise=true)=>trace(ray(u,v),precise)?.slice(0,3)}
 }
 
 if(typeof module!=="undefined"){

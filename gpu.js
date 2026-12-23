@@ -27,7 +27,7 @@ const studioShader=`precision highp float;
     randomState=fract(randomState*1.618034+.0737);
     return fract(randomState*1567.67);
   }
-  uniform float form,bendLimit;
+  uniform float form,bendLimit,fade;
   float trap;
   float raw(vec3 p){
     vec3 a=p;
@@ -37,10 +37,16 @@ const studioShader=`precision highp float;
     if(kind==15){
       const float phi=1.618033989;
       float k=(variant==1?2.98:variant==2?2.38:variant==3?2.62:2.63)+.18*form;
+      float parent=0.,prior=0.;bool blending=false;
       a*=1.57;d=1.57;
       for(int i=0;i<iterations;i++){
         if(dot(a,a)>15.)break;
         a=abs(a);
+        if(fade>0.&&i==iterations-1){
+          vec3 f=phi*a+a.yzx/phi;
+          parent=variant==2?(length(a)-1.55)/d:(max(a.x+a.y+a.z,max(f.x,max(f.y,f.z)))-phi-1.)*.577350269/d;
+          prior=trap;blending=true;
+        }
         vec3 dots=a+phi*a.yzx;
         trap=min(trap,.6*abs(a.x-a.y)+.4*a.z);
         vec3 corner=vec3(1.,phi,0.);
@@ -49,10 +55,12 @@ const studioShader=`precision highp float;
         if(variant==4)a.xy=mat2(.8,.6,-.6,.8)*a.xy;
         d*=k;
       }
-      if(variant==2)return (length(a)-1.55)/d;
       a=abs(a);
       vec3 f=phi*a+a.yzx/phi;
-      return (max(a.x+a.y+a.z,max(f.x,max(f.y,f.z)))-phi-1.)*.577350269/d;
+      float child=variant==2?(length(a)-1.55)/d:(max(a.x+a.y+a.z,max(f.x,max(f.y,f.z)))-phi-1.)*.577350269/d;
+      if(!blending)return child;
+      trap=mix(trap,prior,fade);
+      return mix(child,parent,fade);
     }
     // @shapes 16
     if(kind==16){
@@ -80,17 +88,24 @@ const studioShader=`precision highp float;
     // @shapes 17
     if(kind==17){
       float k=(variant==3?2.35:2.72)+.3*form;
+      float parent=0.,prior=0.;bool blending=false;
       a*=1.17;d=1.17;
       for(int i=0;i<iterations;i++){
-        a=k*abs(a)-(k-1.);
+        a=abs(a);
+        if(fade>0.&&i==iterations-1){
+          parent=variant==1?(length(a)-1.)/d:variant==2?(a.x+a.y+a.z-1.2)*.577350269/d:(max(a.x,max(a.y,a.z))-1.)/d;
+          prior=trap;blending=true;
+        }
+        a=k*a-(k-1.);
         if(variant==4)a.xy=mat2(.96,.28,-.28,.96)*a.xy;
         d*=k;
         trap=min(trap,.7*abs(a.x)+.3*abs(a.z));
       }
-      if(variant==1)return (length(a)-1.)/d;
       a=abs(a);
-      if(variant==2)return (a.x+a.y+a.z-1.2)*.577350269/d;
-      return (max(a.x,max(a.y,a.z))-1.)/d;
+      float child=variant==1?(length(a)-1.)/d:variant==2?(a.x+a.y+a.z-1.2)*.577350269/d:(max(a.x,max(a.y,a.z))-1.)/d;
+      if(!blending)return child;
+      trap=mix(trap,prior,fade);
+      return mix(child,parent,fade);
     }
     // @shapes 18
     if(kind==18){
@@ -198,10 +213,16 @@ const studioShader=`precision highp float;
     if(kind==11){
       const float phi=1.618033989;
       float k=(variant==1?3.618033989:variant==3?2.72:3.12)+.2*form;
+      float parent=0.,prior=0.;bool blending=false;
       a*=1.29;d=1.29;
       for(int i=0;i<iterations;i++){
         if(dot(a,a)>14.)break;
         a=abs(a);
+        if(fade>0.&&i==iterations-1){
+          vec3 faces=phi*a+a.yzx;
+          parent=(max(max(faces.x,faces.y),faces.z)-phi-1.)*.525731112/d;
+          prior=trap;blending=true;
+        }
         vec3 dots=a/phi+a.yzx*phi;
         float best=max(max(dots.x,dots.y),dots.z);
         if(i<4)trap=min(trap,abs(best-a.x-a.y-a.z)+.5*a.z);
@@ -217,7 +238,10 @@ const studioShader=`precision highp float;
       }
       a=abs(a);
       vec3 faces=phi*a+a.yzx;
-      return (max(max(faces.x,faces.y),faces.z)-phi-1.)*.525731112/d;
+      float child=(max(max(faces.x,faces.y),faces.z)-phi-1.)*.525731112/d;
+      if(!blending)return child;
+      trap=mix(trap,prior,fade);
+      return mix(child,parent,fade);
     }
     // @shapes 12
     if(kind==12){
@@ -1249,15 +1273,16 @@ function shapeShader(kind,studio,variant=0,topDown=true,photo=false){
           float limit=nearest+cell.w;
           if(limit<=0.||dot(a-cell.xyz,a-cell.xyz)>limit*limit){i+=7;continue;}
         }`)
-  if(kind===1&&studio&&!variant)glsl=glsl.replace('bool hit=false;',`
+  if(studio&&!variant&&(kind===1||kind===17))glsl=glsl.replace('bool hit=false;',`
       if(t<=end&&twist==0.&&form==0.){
         float pad=.00001+(end+.015*camDistance)*.46*scale/refH;
         vec3 inv=mix(vec3(-1.),vec3(1.),greaterThanEqual(rd,vec3(0.)))/max(abs(rd),vec3(1e-9));
-        vec3 a=(-.75-pad-origin)*inv,b=(.75+pad-origin)*inv;
+        float radius=${kind===1?'.75':'1./1.17'}+pad;
+        vec3 a=(-radius-origin)*inv,b=(radius-origin)*inv;
         vec3 lo=min(a,b),hi=max(a,b);
         float enter=max(t,max(lo.x,max(lo.y,lo.z))),leave=min(end,min(hi.x,min(hi.y,hi.z)));
-        bvec3 tunnel=lessThan(max(abs(origin+enter*rd),abs(origin+leave*rd)),vec3(.25-pad));
-        if(leave<enter||(tunnel.x&&(tunnel.y||tunnel.z))||(tunnel.y&&tunnel.z))t=9.;
+        bvec3 tunnel=lessThan(max(abs(origin+enter*rd),abs(origin+leave*rd)),vec3(${kind===1?'.25':'(1.-2./2.72)/1.17'}-pad));
+        if(leave<enter||${kind===1?'(tunnel.x&&(tunnel.y||tunnel.z))||(tunnel.y&&tunnel.z)':'any(tunnel)'})t=9.;
       }
       bool hit=false;`)
   // Prune zero-contribution work after the shared WGSL source branches
@@ -1551,7 +1576,9 @@ function configureShader(s,gl,loc){
     gl.uniform1f(loc('camDistance'),s.distance)
     for(const k of ['lift','twist','power','scale','light','w','h','refH'])gl.uniform1f(loc(k),s[k])
     for(const k of ['studio','variant','kind'])gl.uniform1i(loc(k),+s[k])
-    gl.uniform1i(loc('iterations'),foldDepth(s))
+    const depth=foldDepth(s)
+    gl.uniform1i(loc('iterations'),Math.ceil(depth))
+    gl.uniform1f(loc('fade'),Math.ceil(depth)-depth)
     for(const k of ['eye','forward','right','up'])gl.uniform3fv(loc(k),s[k])
     s.palette.forEach((p,i)=>gl.uniform3fv(loc('p'+i),p))
  }
