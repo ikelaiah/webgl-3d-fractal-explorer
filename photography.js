@@ -22,7 +22,7 @@ function extendedFinish(id){
 function studioProgram(s,id,props){
   if(props[3]>.01)return 'glass'
   return !!(s.agx||s.cards||s.contactY!=null||s.aoRadius!==1||s.floorRough||s.hdrId||s.reflectPower!==1||
-    s.transport==='Physical'||extendedFinish(id)||s.diffusion||s.traced||
+    s.transport==='Physical'||s.transport==='Global illumination'||s.areaShadows||s.distortion||s.squeeze!==undefined&&s.squeeze!==1||extendedFinish(id)||s.diffusion||s.traced||
     s.pedestal!=='None'||s.floorMaterial!=='Seamless')
 }
 
@@ -96,7 +96,12 @@ function createPhotography(){
   const gap=range(ground,'Suspension gap',0,2,.45,'',.01)
   const ao=range(ground,'Occlusion radius',10,300,100,'%')
   const rough=range(ground,'Floor roughness',0,100,0,'%')
-  const transport=selectField($('#sampling'),'transport','Light transport',['Classic','Physical'])
+  const transport=selectField($('#sampling'),'transport','Light transport',['Classic','Physical','Global illumination'])
+  const shadows=selectField(ground,'shadowModel','Shadow model',['Classic','Sampled area'])
+  const hint=document.createElement('p')
+  hint.className='note';hint.textContent='Sampled area uses the light dimensions for soft shadows. Choose a progressive quality to see the effect.'
+  ground.append(hint)
+  shadows.onchange=editLighting
   const emitters=lights.map(({key,panel,position})=>{
     const name=key[0].toUpperCase()+key.slice(1)
     const shape=selectField(panel,key+'Shape','Source',['Classic','Rectangle','Disc','Strip','Spot','Point','Directional'])
@@ -134,12 +139,15 @@ function createPhotography(){
   })
   const lens=details(camera,'Photographic effects')
   const blades=selectField(lens,'blades','Aperture',['Round','5','6','7','8','9','11'])
+  const distortion=range(lens,'Lens distortion',-30,30,0,'%')
+  const squeeze=range(lens,'Bokeh aspect',.5,2,1,'×',.05)
+  const shutterAngle=range(lens,'Motion blur angle',0,360,0,'°',5)
   const physical=check(lens,'meter','Physical exposure')
   const aperture=$('input[aria-label="Aperture"]').parentElement
   const iso=range(lens,'ISO',50,3200,100,'',50)
   const shutter=range(lens,'Shutter denominator',1,2000,125)
   const note=document.createElement('p')
-  note.className='note';note.textContent='Exposure reference is ISO 100 at ƒ/2.8 and 1/125 s. The denominator sets shutter time in fractions of a second.'
+  note.className='note';note.textContent='Bokeh aspect needs depth of field. Motion blur applies to camera exports with multiple samples. Exposure uses ISO 100 at ƒ/2.8 and 1/125 s as its reference.'
   lens.append(note)
   const agx=check(lens,'agx','AgX tone mapping')
   const grain=range(lens,'Film grain',0,100,0,'%')
@@ -150,7 +158,7 @@ function createPhotography(){
   const clipping=check(assist,'clipping','Clipped highlights')
   const histogram=check(assist,'histogram','Luminance histogram')
   $('#resetCamera').before(lens,assist)
-  controls.push(recipe,placement,gap,ao,rough)
+  controls.push(recipe,placement,gap,ao,rough,shadows)
   for(const {shape,temp,h,angle,cone,falloff} of emitters)controls.push(shape,temp,h,angle,cone,falloff)
   optics.push(...lens.querySelectorAll('input,select'),...assist.querySelectorAll('input'))
   const defaults=new Map([...controls,...optics].map(el=>[el,el.value]))
@@ -231,7 +239,7 @@ function createPhotography(){
       }
       s.contactY=bottom-(placement.selectedIndex===2?s.pedestalHeight:placement.selectedIndex===3?+gap.value:0)
     }
-    if(emitters.some(e=>e.shape.selectedIndex)){
+    if(shadows.selectedIndex||emitters.some(e=>e.shape.selectedIndex)){
       s.cards=emitters.map(({key,shape,h,angle,cone,falloff},i)=>
         emitterCard(Math.max(0,shape.selectedIndex-1),s[key+'Position'],s.sizes[i],
           shape.selectedIndex?+h.value:s.sizes[i]*.72,+angle.value,+cone.value,+falloff.value))
@@ -240,7 +248,8 @@ function createPhotography(){
       const balance=kelvin(Math.max(1000,+temp.value))
       s[key+'Color']=s[key+'Color'].map((v,c)=>v*balance[c])
     }
-    Object.assign(s,{transport:transport.value,aoRadius:ao.value/100,floorRough:rough.value/100,
+    Object.assign(s,{transport:transport.value,areaShadows:!!shadows.selectedIndex,
+      distortion:distortion.value/100,squeeze:+squeeze.value,shutterAngle:+shutterAngle.value,aoRadius:ao.value/100,floorRough:rough.value/100,
       blades:+blades.value||0,agx:agx.checked,grain:grain.value/100,fringe:fringe.value/100})
     s.metered=physical.checked
     if(s.metered)s.exposure+=Math.log2(iso.value/100*125/shutter.value*(2.8/s.aperture)**2)

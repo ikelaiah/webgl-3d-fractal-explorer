@@ -23,6 +23,7 @@ function createStudioControls(){
     el.ondblclick=()=>{el.value=surfaceDefaults[material][i]*(index?1:100);el.oninput()}
     properties.push(el)
   }
+  $('#glassOptics').onchange=request
   const scatterRadius=range('#diffuseRanges','Scatter radius',.01,.6,.14,'',.01)
   function syncOptics(){
     $('#diffuseRanges').hidden=!$('#diffusion').selectedIndex
@@ -33,7 +34,7 @@ function createStudioControls(){
     const props=edits.get(id)||surfaceDefaults[id]
     properties.forEach((el,i)=>read(el,props[i]*(i===4?1:100)))
   }
-  $('#resetFinish').onclick=()=>{edits.delete(material);finish(material);$('#diffusion').selectedIndex=0;read(scatterRadius,.14);syncOptics();request()}
+  $('#resetFinish').onclick=()=>{edits.delete(material);finish(material);$('#diffusion').selectedIndex=0;$('#glassOptics').selectedIndex=0;read(scatterRadius,.14);syncOptics();request()}
   for(const name of Object.keys(studios))env.add(new Option(name,name))
   const rotation=range('#setRanges','Environment rotation',-180,180,0,'°')
   const power=range('#setRanges','Environment intensity',0,250,100)
@@ -141,7 +142,7 @@ function createStudioControls(){
     if(!enabled)arm(false)
   }
   function snapshot(){
-    return {diffusion:$('#diffusion').selectedIndex?+scatterRadius.value:0,traced:!!$('#reflectionMode').selectedIndex,
+    return {spectral:!!$('#glassOptics').selectedIndex,diffusion:$('#diffusion').selectedIndex?+scatterRadius.value:0,traced:!!$('#reflectionMode').selectedIndex,
       properties:edits.get(material)||surfaceDefaults[material],environment:env.value,
       rotation:+rotation.value,envPower:power.value/100,sizes:sizes.map(el=>+el.value),
       floorMaterial:floor.value,pedestal:pedestal.value,pedestalRadius:+radius.value,pedestalHeight:+height.value,

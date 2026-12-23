@@ -120,8 +120,8 @@ function studioMotion(fallback,paint){
 // Keep the same linear samples for refinement and subsequent tone edits.
 // Clone the inputs once and transfer only the finished display bytes back.
 function displayThread(){
-  onmessage=({data:{s,sum,guide,pass,done}})=>{
-    const filtered=denoise(s,sum,guide,pass)
+  onmessage=({data:{s,sum,guide,pass,done,prepared}})=>{
+    const filtered=prepared||denoise(s,sum,guide,pass)
     const pixels=develop(s,filtered,pass)
     const raw=done&&filtered!==sum?develop(s,sum,pass):null
     postMessage({pixels,raw},raw?[pixels.buffer,raw.buffer]:[pixels.buffer])
@@ -153,14 +153,14 @@ function displayProcessor(){
       if(worker===active)fail()
     }
   }
-  function run(s,sum,guide,pass,done){
+  function run(s,sum,guide,pass,done,prepared){
     if(disabled||s.w*s.h<100000)return null
     return new Promise(resolve=>{
       pending=resolve
       try{
         if(!worker)start()
         alarm=setTimeout(fail,8000)
-        worker.postMessage({s,sum,guide:s.denoise&&pass>1?guide:null,pass,done})
+        worker.postMessage({s,sum,prepared,guide:!prepared&&s.denoise&&pass>1?guide:null,pass,done})
       }catch{fail()}
     })
   }

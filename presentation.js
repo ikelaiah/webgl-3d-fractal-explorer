@@ -4,7 +4,7 @@
 function previewTransform(s,to){
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
   const delta=to.eye.map((x,i)=>x-s.eye[i])
-  const warp=!s.ortho&&s.key===to.key&&dot(s.forward,to.forward)>.99&&
+  const warp=!s.ortho&&!s.distortion&&s.key===to.key&&dot(s.forward,to.forward)>.99&&
     dot(delta,delta)<.04*s.distance*s.distance&&
     (delta.some(x=>x!==0)||to.forward.some((x,i)=>x!==s.forward[i]))
   const axis=a=>[dot(a,to.right),dot(a,to.up),dot(a,to.forward),dot(a,delta)]

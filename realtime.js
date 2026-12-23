@@ -73,7 +73,7 @@ function realtimeGL(gl,canvas,trace){
     layout(location=1) out vec4 normalDepth;
     // Inverse project along the new ray. Reject silhouettes and depth
     // discontinuities rather than letting them inherit neighbouring hits.
-    bool lookup(vec2 pixel,out ivec2 hit,out vec4 g){
+    bool lookup(vec2 pixel,out ivec2 hit,out vec4 g,out float travel){
       vec2 size=p[3].xy;
       vec2 uv=(pixel+offsets.xy-.5*size)/size.y;
       vec3 d=vec3(vec2(uv.x,-uv.y-p[4].y)*p[4].x,1.);
@@ -92,6 +92,7 @@ function realtimeGL(gl,canvas,trace){
         g=nextG;
       }
       hit=ivec2(q);
+      travel=length(q-pixel+offsets.zw-offsets.xy);
       g.w=sign(g.w)*(abs(g.w)-p[2].w)/ray.z;
       return true;
     }
@@ -111,9 +112,14 @@ function realtimeGL(gl,canvas,trace){
       gl_FragDepth=1.; color=normalDepth=vec4(0.);
       ivec2 pos=ivec2(gl_FragCoord.xy),hit;
       if(distance(gl_FragCoord.xy/p[3].xy,cursor)<.115)return;
-      if(((pos.x+pos.y+int(config.x))&1)!=0)return;
-      vec4 g;
-      if(!lookup(gl_FragCoord.xy,hit,g)||!smoothPatch(hit))return;
+      // Refresh at least half the samples. Increase the fresh fraction
+      // to 75% under moderate motion, then trace all rapidly moving pixels.
+      if(((pos.x+pos.y+int(config.x))&1)!=0||config.w<.18)return;
+      vec4 g; float travel;
+      if(!lookup(gl_FragCoord.xy,hit,g,travel))return;
+      float motion=travel/p[3].y;
+      if(motion>.065||(motion>.022&&((pos.y+int(config.x))&1)!=0))return;
+      if(!smoothPatch(hit))return;
       if(g.w>0.&&config.y>.32)return;
       if(g.w<0.&&config.z>.0)return;
       vec4 old=texelFetch(previous,hit,0);
@@ -147,7 +153,8 @@ function realtimeGL(gl,canvas,trace){
         if(total>.01)color.rgb=mix(color.rgb,sum/total,.82);
       }
       vec4 g;
-      if(color.a<0.||!lookup(pixel,hit,g))return;
+      float travel;
+      if(color.a<0.||!lookup(pixel,hit,g,travel))return;
       if(abs(g.w-normalDepth.w)>.012*abs(normalDepth.w)||dot(g.xyz,normalDepth.xyz)<.96)return;
       vec4 old=texelFetch(previous,hit,0);
       if(old.a<0.||distance(pixel/p[3].xy,cursor)<.075)return;
@@ -164,7 +171,10 @@ function realtimeGL(gl,canvas,trace){
       }
       float change=length(old.rgb-color.rgb)/(.1+length(color.rgb));
       float confidence=(1.-smoothstep(.05,.32,change))*(1.-config.y)*config.w;
-      float n=min(old.a,upscale?2.:5.)*confidence;
+      // Screen-space travel also catches zoom and rotation about the eye,
+      // where a translation-only confidence estimate misses fast motion.
+      float trust=1.-smoothstep(.006,.085,travel/p[3].y);
+      float n=min(old.a,upscale?2.:5.)*confidence*trust;
       color=vec4(mix(color.rgb,clamp(old.rgb,lo,hi),n/(1.+n)),1.+n);
     }`)
   const timing=gl.getExtension('EXT_disjoint_timer_query_webgl2')
@@ -227,13 +237,16 @@ function realtimeGL(gl,canvas,trace){
   function begin(s){
     const {stream:o,w,h}=s
     const matrix=frame&&previewTransform(frame,s)
-    const compatible=frame&&frame.stream.id===o.id&&frame.w===w&&frame.h===h&&
+    const compatible=frame&&frame.key===s.key&&frame.stream.id===o.id&&frame.w===w&&frame.h===h&&
       frame.iterations===s.iterations&&matrix[18]===1
-    const temporal=compatible&&o.temporal,cache=compatible&&o.cache
+    const temporal=compatible&&o.temporal
     const jitter=o.temporal?[[.125,.375],[-.375,.125],[-.125,-.375],[.375,-.125]][serial%4]:[0,0]
     const [rough,metal,,,,,coat]=s.properties
     const reactive=Math.min(1,metal+coat*.5+Math.max(0,.5-rough)*2+s.properties[3])
-    const settings=[serial%2,reactive,s.reflection,Math.max(0,1-Math.hypot(matrix?.[3]||0,matrix?.[7]||0,matrix?.[11]||0)/s.distance*8)]
+    const trust=Math.max(0,1-Math.hypot(matrix?.[3]||0,matrix?.[7]||0,matrix?.[11]||0)/s.distance*8)
+    // Skip the entire seed draw when no pixel can pass its tests.
+    const cache=compatible&&o.cache&&trust>=.18&&(!s.reflection||reactive<=.32)
+    const settings=[serial%2,reactive,s.reflection,trust]
     const offsets=[jitter[0],-jitter[1],frame?.shift[0]||0,-(frame?.shift[1]||0)]
     const target=temporal?scratch:back
     target.use(w,h)

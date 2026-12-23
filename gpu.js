@@ -320,13 +320,26 @@ const studioShader=`precision highp float;
   uniform bool metal;
   uniform int material;
   ${Object.keys(materials).map((name,i)=>'const int MAT_'+name.toUpperCase()+'='+i+';').join('\n')}
+  // @photo
+  uniform bool areaShadows,globalLight,spectralGlass;
+  // @endPhoto
   float visibility(vec3 p,vec3 L,float range,float e){
     float b=dot(p,L),disc=b*b+(kind>=7||sharpness<10.?9.:2.56)-dot(p,p);
+    // @photo
+    if(areaShadows)disc=b*b+9.-dot(p,p);
+    // @endPhoto
     if(disc<=0.)return 1.;
     float edge=sqrt(disc),end=min(range,edge-b);
     float t=max(e*3.,-b-edge),vis=1.;
     for(int i=0;i<48&&t<end;i++){
       float d=field(p+t*L);
+      // @photo
+      if(areaShadows){
+        if(d<.5*e)return 0.;
+        t+=.85*d;
+        continue;
+      }
+      // @endPhoto
       vis=min(vis,sharpness*d/t);
       if(vis<.015)return 0.;
       t+=max(d,e*.5);
@@ -435,6 +448,12 @@ const studioShader=`precision highp float;
     if(multi&&U.w<3.){
       vec2 strata=vec2(mod(sequence,2.),mod(floor(sequence*.5),2.));
       vec2 st=.5*(strata+vec2(rand(),rand()))-.5;
+      if(areaShadows){
+        // Use absolute film coordinates to keep strata stable across strips.
+        vec2 pixel=gl_FragCoord.xy+vec2(frame.z,strip+frame.w);
+        vec2 rotation=fract(vec2(.754877666,.569840291)*pixel.x+vec2(.438289,.819172)*pixel.y);
+        st=fract(rotation+(sequence+.5)*vec2(.754877666,.569840291))-.5;
+      }
       if(U.w==1.)st=.5*sqrt(st.y+.5)*vec2(cos(6.2831853*st.x),sin(6.2831853*st.x));
       delta+=st.x*U.xyz+st.y*V.xyz;
     }
@@ -610,6 +629,11 @@ const studioShader=`precision highp float;
     vec3 colorThrough=vec3(0.);
     for(int c=0;c<3;c++){
       float eta=max(1.,index+medium.x*(float(c)-1.)*.075);
+      if(spectralGlass){
+        float band=650.-100.*float(c)+80.*(multi?fract((sequence+.5)*.618033989)-.5:0.);
+        float ratio=550./band;
+        eta=max(1.,index+medium.x*.16*(ratio*ratio-1.));
+      }
       vec3 ray=normalize(inside+refract(d,n,1./eta)-refract(d,n,1./index));
       if(dot(exitNormal,exitNormal)>.5){
         vec3 outgoing=refract(ray,exitNormal,eta);
@@ -843,6 +867,10 @@ const studioShader=`precision highp float;
     randomState=fract(sin(dot(pixel,vec2(12.9898,78.233))+sequence*12.34)*43758.54);
     vec2 uv=(pixel+jitter.xy-.5*frame.xy)/frame.y;
     uv.y-=lift;
+    // @photo
+    float radial=dot(uv,uv);
+    uv*=1.+lens.w*radial/(1.+radial);
+    // @endPhoto
     vec3 plane=scale*(uv.x*right+uv.y*up);
     vec3 rd=ortho?forward:normalize(forward+plane);
     vec3 camera=ortho?eye+camDistance*plane:eye;
@@ -856,6 +884,7 @@ const studioShader=`precision highp float;
     guide=vec4(0.,1.,0.,-12.);
     bool floorRay=false;
     // @photo
+    bool diffuseFloor=false;
     vec3 pendingEnvironment=vec3(0.);
     // @endPhoto
     for(int bounce=0;bounce<14;bounce++){
@@ -882,6 +911,9 @@ const studioShader=`precision highp float;
         t+=dist*.85;
       }
       if(hit){
+        // @photo
+        diffuseFloor=false;
+        // @endPhoto
         vec3 surface=shade(p,rd,e,steps,trap);
         vec3 n=surfaceNormal;
         if(bounce==0)guide=vec4(n,t*dot(rd,forward));
@@ -959,6 +991,9 @@ const studioShader=`precision highp float;
         break;
       }
       // @endPhoto
+      // @photo
+      if(diffuseFloor)break;
+      // @endPhoto
       if(bounce>0&&floorT>10.)break;
       origin+=floorT*rd;
       // @photo
@@ -979,6 +1014,29 @@ const studioShader=`precision highp float;
       // @endPhoto
       if(bounce>0){result+=weight*bg;break;}
       result=bg;
+      // @photo
+      // Stochastically split polished and diffuse receiver paths. Use
+      // the existing bounce loop to keep a single field call site.
+      if(globalLight&&multi&&bounces>0&&length(origin.xz)<8.){
+        if(rand()>=reflectivity){
+          float len=max(.001,length(origin));
+          vec3 axis=-origin/len;
+          vec3 u=normalize(cross(axis,abs(axis.y)<.95?vec3(0,1,0):vec3(0,0,1)));
+          float size=bound>0.?bound:3.;
+          float cone=1.-sqrt(max(0.,1.-size*size/(len*len)));
+          float a=6.2831853*rand(),z=1.-rand()*cone;
+          rd=axis*z+sqrt(max(0.,1.-z*z))*(cos(a)*u+sin(a)*cross(axis,u));
+          float nl=dot(rd,receiverNormal);
+          if(nl<=0.)break;
+          float type=receiver.y>0.&&origin.y>floorY+.00001?receiver.y:receiver.x;
+          weight=receiverColor(type,origin)*2.*cone*nl*(1.-smoothstep(3.,8.,length(origin.xz)));
+          origin+=.0012*receiverNormal;
+          diffuseFloor=true;
+          continue;
+        }
+        reflectivity=1.;
+      }
+      // @endPhoto
       if(reflectivity<=0.)break;
       weight=vec3(reflectivity);
       floorRay=true;
@@ -1042,6 +1100,41 @@ function shapeShader(kind,studio,variant=0,topDown=true,photo=false){
   // The compute generator keeps the same packed uniform layout for every shape.
   if(variant===null)return source
   let glsl=kind===6?source:source.replace('uniform vec4 balls[128];','')
+  // Match render.js clearSegment. The first level is the ray/sphere
+  // intersection. This level bounds the angular clearance of the whole
+  // segment, so a fully lit ray skips every fractal evaluation.
+  const clear=[
+    'r>2.&&.346*r>need','r*.57735-.75>need','r-1.37>need','r-1.37>need',null,
+    'r-1.22>max(.02,need)','r-1.35>max(.25,need)',null,
+    'r-'+(variant===1?1.156:1.314)+'>max(.32,need)'
+  ][kind]
+  if(studio&&clear)glsl=glsl.replace('float t=max(e*3.,-b-edge),vis=1.;',`
+    float t=max(e*3.,-b-edge),vis=1.;
+    if(t>=end)return 1.;
+    float r=length(p+clamp(-b/max(1.e-12,dot(L,L)),t,end)*L)-.0001;
+    float need=(1.+1.5*abs(twist))*${photo?'(areaShadows?.5*e:end/sharpness)':'end/sharpness'};
+    if(${clear})return 1.;`)
+  // The compute layout stays unchanged. WebGL can skip entire leaves
+  // whose enclosing sphere cannot improve the nearest distance.
+  if(kind===6&&studio)glsl=glsl.replace('uniform vec4 balls[128];',
+    'uniform vec4 balls[128],clusters[16];').replace('for(int i=0;i<ballCount;i++){',`
+      for(int i=0;i<ballCount;i++){
+        if(i>=8&&(i&7)==0){
+          vec4 cell=clusters[i/8];
+          float limit=nearest+cell.w;
+          if(limit<=0.||dot(a-cell.xyz,a-cell.xyz)>limit*limit){i+=7;continue;}
+        }`)
+  if(kind===1&&studio&&!variant)glsl=glsl.replace('bool hit=false;',`
+      if(t<=end&&twist==0.){
+        float pad=.00001+(end+.015*camDistance)*.46*scale/refH;
+        vec3 inv=mix(vec3(-1.),vec3(1.),greaterThanEqual(rd,vec3(0.)))/max(abs(rd),vec3(1e-9));
+        vec3 a=(-.75-pad-origin)*inv,b=(.75+pad-origin)*inv;
+        vec3 lo=min(a,b),hi=max(a,b);
+        float enter=max(t,max(lo.x,max(lo.y,lo.z))),leave=min(end,min(hi.x,min(hi.y,hi.z)));
+        bvec3 tunnel=lessThan(max(abs(origin+enter*rd),abs(origin+leave*rd)),vec3(.25-pad));
+        if(leave<enter||(tunnel.x&&(tunnel.y||tunnel.z))||(tunnel.y&&tunnel.z))t=9.;
+      }
+      bool hit=false;`)
   // Prune zero-contribution work after the shared WGSL source branches
   // off. Retain the exact order of all contributing terms.
   if(studio)glsl=glsl
@@ -1271,7 +1364,8 @@ function configureShader(s,gl,loc){
     const radius=multi&&s.dof?apertureShape*s.distance*.025*(s.focal/32)**2/s.aperture*Math.sqrt((pass+1)*.618034%1):0
     gl.uniform4fv(loc('frame'),[s.frameWidth||s.w,s.frameHeight||s.h,s.left||0,s.top||0])
     gl.uniform4fv(loc('jitter'),s.shift?[...s.shift,0,0]:[dx,dy,0,0])
-    gl.uniform4fv(loc('lens'),[radius*Math.cos(pass*2.4),radius*Math.sin(pass*2.4),radius?s.focus*s.distance:0,0])
+    const squeeze=Math.sqrt(s.squeeze||1)
+    gl.uniform4fv(loc('lens'),[radius*Math.cos(pass*2.4)*squeeze,radius*Math.sin(pass*2.4)/squeeze,radius?s.focus*s.distance:0,s.distortion||0])
     gl.uniform1f(loc('strip'),s.strip||0)
     gl.uniform1f(loc('sequence'),pass)
     gl.uniform1f(loc('bound'),marchRadius(s))
@@ -1281,8 +1375,11 @@ function configureShader(s,gl,loc){
     gl.uniform1i(loc('bounces'),s.linear?s.bounces||0:0)
     if(s.kind===7)gl.uniform3fv(loc('boxSettings'),mandelboxSettings(s.variant))
     if(s.kind===6){
-      const balls=gasketSpheres(s.iterations,s.variant)
-      gl.uniform4fv(loc('balls[0]'),balls)
+      const cluster=s.studio&&gl.getUniformLocation&&loc('clusters[0]')
+      const data=gasketSpheres(s.iterations,s.variant,!!cluster)
+      const balls=cluster?data.balls:data
+      if(cluster&&data.bounds.length)gl.uniform4fv(cluster,data.bounds)
+      if(balls.length)gl.uniform4fv(loc('balls[0]'),balls)
       gl.uniform1i(loc('ballCount'),balls.length/4)
     }
     const look=appearance(s)
@@ -1394,7 +1491,11 @@ function photoUniforms(gl){
     gl.uniform1i(loc('traceGloss'),s.traced?1:0)
     gl.uniform1i(loc('grounded'),s.contactY!=null?1:0)
     gl.uniform1i(loc('multi'),s.linear&&s.samples>1?1:0)
-    gl.uniform1i(loc('physicalGI'),s.transport==='Physical'?1:0)
+    const global=s.transport==='Global illumination'&&s.bounces>0
+    gl.uniform1i(loc('physicalGI'),s.transport==='Physical'||global?1:0)
+    gl.uniform1i(loc('globalLight'),global?1:0)
+    gl.uniform1i(loc('areaShadows'),s.areaShadows&&s.linear&&s.samples>1?1:0)
+    gl.uniform1i(loc('spectralGlass'),s.spectral?1:0)
     gl.uniform4fv(loc('optics'),[s.aoRadius??1,s.reflectPower??1,s.floorRough||0,+!!s.agx])
     if(s.cards){
       gl.uniform4fv(loc('cardU[0]'),s.cards.flatMap(c=>[...c.u,c.type]))

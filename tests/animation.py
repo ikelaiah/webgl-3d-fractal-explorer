@@ -35,10 +35,19 @@ def exercise(browser, url, folder):
       targetYaw=yaw+=.75
       editor.setLens({focal:44,focus:.7,aperture:4})
       $('#addKey').click()
+      $('input[aria-label="Motion blur angle"]').value=180
+      $('#transport').value='Global illumination'
+      $('#shadowModel').selectedIndex=1
+      $('#glassOptics').selectedIndex=1
       const saved=JSON.parse(JSON.stringify(library.capture()))
       cameraPath.restore([])
+      $('#resetCamera').click()
+      $('#shadowModel').selectedIndex=$('#glassOptics').selectedIndex=0
       await library.restore(saved)
       if(cameraPath.length!==2)throw Error('Path not restored')
+      const s=scene()
+      if(s.shutterAngle!==180||!s.spectral||!s.areaShadows||s.transport!=='Global illumination')
+        throw Error('Lighting and motion settings missing')
       $('#playPath').click()
     }""")
     page.wait_for_function('()=>!cameraPath.playing')
@@ -46,6 +55,8 @@ def exercise(browser, url, folder):
     page.evaluate("""()=>{
       $('#exportPath').click();$('#resolution').value='0'
       $('#movieFPS').value='12';$('#movieFPS').onchange()
+      const samples=$('input[aria-label="Samples per pixel"]')
+      samples.value=2;samples.oninput()
     }""")
     for fmt, ext, codecs in [('Camera WebM', 'webm', ['vp8', 'vp9']), ('Camera APNG', 'png', ['apng'])]:
         if not page.locator('#exportPanel').is_visible():
@@ -66,6 +77,36 @@ def exercise(browser, url, folder):
         size = 32 * 16 * 3
         assert len(images) == size * 12 and images[:size] != images[-size:]
         print(fmt, 'decoded 12 distinct-time frames at 12 fps')
+    # Exercise the real fixed-sample export without a large test render.
+    page.evaluate("""()=>{
+      output.open();$('#format').value='PNG';$('#resolution').value='0'
+      current.refW=12;current.refH=8
+      $('#offline').selectedIndex=1;$('#offline').onchange()
+      if(!$('#exportInfo').textContent.includes('Fixed sampling'))throw Error('Missing Ultra controls')
+    }""")
+    with page.expect_download(timeout=90000) as download:
+        page.locator('#exportStart').click()
+    path = Path(folder, 'offline.png')
+    download.value.save_as(str(path))
+    assert path.read_bytes()[16:24] == bytes.fromhex('0000000c00000008')
+    print('Ultra still exported with 2048 samples')
+    # Confirm the worker-only photon branch in the packaged app. A blocked
+    # worker falls back to main-thread batches in production.
+    page.evaluate("""async()=>{
+      const url=URL.createObjectURL(workerSource())
+      const worker=new Worker(url)
+      try{
+        const map=await new Promise((resolve,reject)=>{
+          worker.onmessage=e=>resolve(e.data)
+          worker.onerror=e=>reject(Error(e.message))
+          worker.postMessage({s:{...scene(),kind:6,material:'crystal',properties:surfaceDefaults.crystal,
+            w:12,h:8,refH:640,spectral:true},photonPass:true})
+        })
+        if(map.length!==256*256*3||!map.some(x=>x>0)||!map.every(Number.isFinite))
+          throw Error('Invalid spectral photon map')
+      }finally{worker.terminate();URL.revokeObjectURL(url)}
+    }""")
+    print('Spectral photon worker passed')
     assert not errors, errors
     page.close()
 

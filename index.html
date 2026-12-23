@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Forma — 3D Fractal Explorer</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=040">
+<link rel="stylesheet" href="style.css?v=050">
 <header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
 <button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
 </div><nav>
@@ -61,7 +61,8 @@
 <label class="line">Pattern<select id="flaw"><option>Scratches</option><option>Pores</option><option>Fingerprints</option><option>Cracked glaze</option><option>Dust</option><option>Inclusions</option><option>Edge wear</option><option>Fine grain</option></select></label>
 <div id="micro"></div></details>
 <details class="adjust" id="glassPanel"><summary>Glass &amp; caustics</summary><div id="glassRanges"></div>
-<p class="note">Choose a transparent finish. Caustics project light onto the floor.</p></details>
+<label class="line variation">Glass optics<select id="glassOptics"><option>Classic</option><option>Spectral</option></select></label>
+<p class="note">Spectral samples wavelength bands. Floor caustics trace light paths on the CPU.</p></details>
 <div id="materials" role="group" aria-label="Material finishes"></div>
 <p class="note">Choose Neutral for the material’s natural color. Switch to Studio for texture and surface controls.</p>
 </section>
@@ -141,6 +142,7 @@
 <label class="line variation">Resolution<select id="resolution"><option value="0">Current view</option><option value="640">640 × 360</option><option value="1280">HD</option><option value="1920">Full HD</option><option value="3840">4K UHD</option><option value="7680">8K UHD</option></select></label>
 <label class="line variation" hidden>Orientation<select id="orientation"><option>Landscape</option><option>Portrait</option></select></label>
 <label class="line variation">Transparent background<input id="transparent" type="checkbox"></label>
+<label class="line variation">Still quality<select id="offline"><option>Custom</option><option>Ultra · 2,048</option><option>Ultra · 4,096</option></select></label>
 <div id="exportRanges"></div>
 <p id="exportInfo" class="note"></p><button class="action" id="exportStart">Save PNG</button>
 <div id="exportStatus" hidden><p id="exportText"></p><progress id="exportProgress" max="1"></progress><button class="action" id="exportPause">Pause</button><button class="action" id="exportCancel">Cancel render</button></div>
@@ -159,7 +161,7 @@
 <label class="line">Auto GPU calibration<input id="calibrate" type="checkbox" checked></label>
 <p class="note" id="calibrationInfo">Move the camera in WebGL 2 to learn a preview budget.</p>
 <button class="action" id="resetCalibration">Reset calibration</button>
-<details class="adjust" id="benchmark"><summary>Studio benchmark</summary>
+<details class="adjust" id="benchmark"><summary>Studio benchmark &amp; profiler</summary>
 <p class="note">Compare engines on a 256 × 144 Mandelbulb orbit, zoom and four-pass still. Run each engine separately while the tab is visible.</p>
 <canvas id="testView" width="256" height="144" hidden></canvas>
 <button class="action" id="runTest">Test selected engine</button>
@@ -208,6 +210,6 @@
 <div id="split"><img id="after" alt="After"><img id="before" alt="Before"><i></i></div>
 <input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
 </dialog>
-<script src="formats.js?v=040"></script><script src="sampling.js?v=040"></script><script src="cadence.js?v=040"></script><script src="realtime.js?v=040"></script><script src="lab.js?v=040"></script><script src="library.js?v=040"></script>
-<script src="studio.js?v=040"></script><script src="controls.js?v=040"></script><script src="camera.js?v=040"></script><script src="video.js?v=040"></script><script src="output.js?v=040"></script><script src="render.js?v=040"></script><script src="progressive.js?v=040"></script><script src="gpu.js?v=040"></script><script src="motion.js?v=040"></script><script src="navigation.js?v=040"></script><script src="kernel.js?v=040"></script><script src="accelerate.js?v=040"></script><script src="presentation.js?v=040"></script><script src="graphics.js?v=040"></script><script src="catalog.js?v=040"></script><script src="benchmark.js?v=040"></script><script src="photography.js?v=040"></script><script src="app.js?v=040"></script>
+<script src="formats.js?v=050"></script><script src="sampling.js?v=050"></script><script src="cadence.js?v=050"></script><script src="realtime.js?v=050"></script><script src="lab.js?v=050"></script><script src="library.js?v=050"></script>
+<script src="studio.js?v=050"></script><script src="controls.js?v=050"></script><script src="camera.js?v=050"></script><script src="video.js?v=050"></script><script src="output.js?v=050"></script><script src="render.js?v=050"></script><script src="progressive.js?v=050"></script><script src="gpu.js?v=050"></script><script src="motion.js?v=050"></script><script src="navigation.js?v=050"></script><script src="kernel.js?v=050"></script><script src="accelerate.js?v=050"></script><script src="presentation.js?v=050"></script><script src="graphics.js?v=050"></script><script src="catalog.js?v=050"></script><script src="benchmark.js?v=050"></script><script src="photography.js?v=050"></script><script src="app.js?v=050"></script>
 </html>

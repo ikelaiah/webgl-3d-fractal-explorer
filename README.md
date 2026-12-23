@@ -8,7 +8,11 @@ Explore 15 fractal families with three variations each. Orbit and zoom in **Norm
 | --- | --- |
 | ![Mandelbulb with the Verdigris palette on a dark background](examples/normal.png) | ![The same Mandelbulb floating above the shadowed studio floor](examples/studio.png) |
 
-## Forma v0.4.0
+## Forma v0.5.0
+
+To try the new lighting, choose **Studio → Lighting → Scene → Porcelain Gallery**, then switch quality to **Photo**. Set **Lighting → Shadows & floor → Shadow model** to **Sampled area** and **Camera → Light transport** to **Global illumination**. Try a saturated material and watch for color reflected onto the floor as the image refines.
+
+The new lighting, spectral glass, lens effects and offline Ultra presets are optional. For a repeatable speed check, use **Studio → Render → Studio benchmark & profiler**.
 
 Studio now learns a WebGL 2 preview resolution as you navigate. On Windows, adaptive motion can also reconstruct a sharper preview from successive frames. The preview settings leave the sample count and resolution of stills and exports unchanged.
 
@@ -29,7 +33,9 @@ For a first look, select **Studio → Lighting → Scene → Porcelain Gallery**
 | Midnight Chrome | Polished chrome | Strip lights against black |
 | Fine Art Sculpture | Black marble | Golden hour lighting on a pedestal |
 
-**Render → Studio benchmark** compares engines on the same 256 × 144 Mandelbulb. Test one engine at a time with the tab visible and any current render finished. It measures first preview including startup, an orbit and zoom over 3.2 seconds, and a four-sample still. Displayed FPS counts canvas updates. Fresh FPS counts completed traces, which can include reused samples. WebGL 2 can show intermediate camera poses and reports GPU time when the driver provides timer queries. The results stay in the tab.
+**Render → Studio benchmark & profiler** compares engines on the same 256 × 144 Mandelbulb. Test one engine at a time with the tab visible and any current render finished. It measures first preview including startup, an orbit and zoom over 3.2 seconds, and a four-sample still. Displayed FPS counts canvas updates. Fresh FPS counts completed traces, which can include reused samples. WebGL 2 can show intermediate camera poses and reports GPU time when the driver provides timer queries. The results stay in the tab.
+
+The profiler shows median and 95th percentile latency plus observation counts. Trace round trip includes worker communication. Presentation measures bitmap delivery and drawing. Frame interval measures time between displayed updates. Still pass includes sample readback. These measurements can overlap. GPU timer queries can arrive late or be unavailable. Compare runs on the same device, with hardware acceleration enabled and the same engine selected.
 
 ### Viewing modes
 
@@ -40,7 +46,7 @@ The Apollonian gasket keeps its white porcelain preset in either mode.
 ## Getting started
 
 - **Online** — Open the [live app](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) in a current desktop or mobile browser.
-- **Offline v0.4.0** — From the repository root, run `node tools/standalone.cjs Forma.html` and open the generated file.
+- **Offline v0.5.0** — From the repository root, run `node tools/standalone.cjs Forma.html` and open the generated file.
 - **Offline v0.2.1** — On the [v0.2.1 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.1), choose **Source code (zip)** under **Assets**. Extract [`Forma.html`](https://github.com/ikelaiah/webgl-3d-fractal-explorer/blob/v0.2.1/Forma.html) and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
 - **From source** — Clone the repository or extract the source ZIP, then open `index.html` from the repository root. Keep the accompanying files and folders together. No package installation, build step or server is required.
 
@@ -92,6 +98,8 @@ Selecting a lighting preset resets the set and softbox sizes. Choose the preset 
 
 Under **Light positions & size**, drag on the pad to position the selected light in X and Y, then use Z to adjust depth. Choose Classic, Rectangle, Disc, Strip, Spot, Point or Directional. Softboxes aim at the origin. Width sets the diameter of a disc. Strips compress the height to 15%. Temperature tints the light colour, with zero leaving it unchanged. A falloff exponent of 2 gives inverse-square attenuation. Progressive sampling traces different points on area emitters, so wider sources cast softer shadows. Interactive previews approximate them.
 
+For physically sampled penumbrae, select **Shadow model → Sampled area** under **Shadows & floor**. Each progressive pass tests visibility to a different point on a rectangular, disc or strip light. Wider lights soften distant shadows while contact shadows stay tight. Classic sources use a rectangular emitter in this mode. Start with Photo to reduce sampling noise.
+
 **Shadows & floor** adds occlusion radius, floor roughness and five placements. Floating uses the height slider. Grounded, Pedestal and Suspended estimate the lowest point from a grid of surface probes. Suspended adds an adjustable gap. Wall mounted probes from behind and uses a vertical receiver. The estimate can miss narrow protrusions. Pedestals work on WebGL 2 and CPU. Wall mounting uses CPU rendering. For rough surfaces, set **Reflections → Traced** and use a progressive quality with at least one bounce. This samples glossy paths using the distribution of visible GGX microfacets. More samples reduce noise.
 
 ### HDR lighting
@@ -126,9 +134,9 @@ The quality selector stays at the top of the Studio controls. Movement starts a 
 
 Click the pulse icon beside **Controls** to open **Performance settings** in Normal or **Render settings** in Studio. Choose **CPU workers** from 1 through the number of logical processors the browser reports. **Auto** subtracts two from that count, with a minimum of one worker. For example, an eight-thread machine uses up to six workers. The browser stores the choice locally when storage is available. Opening a scene preserves this machine setting. Studio workload and battery saver can reduce the active count.
 
-In **Camera**, progressive quality levels expose **Light transport**. Classic retains the earlier bounce model. Physical samples cosine-weighted diffuse and GGX specular paths using their combined probability, limits very bright secondary paths and terminates some long paths early. Use more samples for glossy surfaces. Previews keep the fast lighting model.
+In **Camera**, progressive quality levels expose **Light transport**. Classic retains the earlier bounce model. Physical samples cosine-weighted diffuse and GGX specular paths using their combined probability, limits very bright secondary paths and terminates some long paths early. **Global illumination** extends Physical with light bouncing from the sculpture onto the floor and pedestal. The renderer samples a cone around the sculpture to concentrate rays where they can hit it. Choose a progressive quality with at least one bounce. Previews keep the fast lighting model.
 
-Open **Camera → Photographic effects** to set a round or polygonal aperture for depth of field, or enable physical exposure. Its reference is ISO 100, ƒ/2.8 and 1/125 s. Shutter speed controls exposure only. AgX replaces the ACES curve when enabled. Film grain and chromatic aberration apply to developed images. **Viewfinder** adds a thirds grid, focus peaking, highlight warnings and a histogram. These guides stay out of exports.
+Open **Camera → Photographic effects** to set a round or polygonal aperture for depth of field, or enable physical exposure. Its reference is ISO 100, ƒ/2.8 and 1/125 s. Shutter speed controls exposure only. **Lens distortion** bends the image radially. Nonzero distortion disables perspective reprojection to keep the preview and focus picking aligned. **Bokeh aspect** stretches out-of-focus highlights horizontally or vertically while preserving aperture area. AgX replaces the ACES curve when enabled. Film grain and chromatic aberration apply to developed images. **Viewfinder** adds a thirds grid, focus peaking, highlight warnings and a histogram. These guides stay out of exports.
 
 Enable **Live statistics** for the rendering engine, resolution, frame time, navigation FPS and graphics adapter when the browser exposes it. Navigation FPS tracks preview updates and keeps the last reading when motion stops. Windows WebGL 2 has separate motion statistics for displayed frames and fresh renders. Studio also reports samples, bounces and adaptive convergence. Direct WebGL uses GPU timer queries when available and frame timing otherwise.
 
@@ -149,6 +157,8 @@ Under **Camera** you can adjust the lens and image settings.
 In **Studio → Camera → Camera path**, click **Add view**, orbit or zoom, then click **Add view** again. A path holds 2–64 evenly spaced views over 1–60 seconds. Each view records the orbit centre, orientation, distance, zoom, focal length, focus and aperture. The fractal, lighting and material stay constant.
 
 Choose **Smooth** or **Linear**, drag the playhead or press **Play**. Select a view to revisit it, **Update** to replace it or **×** to remove it. **Export animation** opens the export settings. For a full circular orbit, use **Turntable APNG**. Camera paths take the shortest turn between neighbouring views.
+
+For camera WebM or APNG, set **Camera → Photographic effects → Motion blur angle**. Zero disables blur. A 180° shutter samples half a frame interval. Set at least two samples per pixel in Export. The renderer uses the full sample budget across the exposure so every image band sees the same motion. The first and last exposures stay within the path.
 
 ### Library and comparisons
 
@@ -172,6 +182,8 @@ Open **Save image** to export the current viewport or choose 640 × 360, HD, Ful
 | Camera APNG | Studio | Lossless looping animation with optional transparency |
 
 Camera exports render each frame at the selected resolution and sample count. Choose 12, 24, 30 or 60 fps. Rendering can take longer than playback, especially with depth of field or multiple bounces. WebM needs an available WebCodecs encoder in a secure context and uses even dimensions and an opaque background. If encoding is unavailable, choose Camera APNG.
+
+**Still quality** offers two offline Studio presets for PNG, PNG 16-bit and Radiance HDR. Ultra 2,048 uses at least eight bounces. Ultra 4,096 uses twelve. Both disable early convergence, keep the chosen light transport and lens settings, and render fresh samples. They can take a long time. Start at 640 × 360 and use a smaller Custom budget to check the composition. These choices leave the viewport quality unchanged.
 
 The diagnostic layers visualize individual components. Their sum can differ from the beauty image. Forma processes large renders in bands and keeps compressed animation and batch data in memory until download. Start turntables at 640 × 360 with a low sample count. You can pause, resume or cancel from the export dialog. PNG encoding for newly rendered exports requires the browser’s Compression Streams API.
 
@@ -223,6 +235,8 @@ Set **Scattering → Diffusion** in **Surface properties** and raise the subsurf
 
 Under **Surface imperfections**, choose scratches, pores, fingerprints, cracked glaze, dust, inclusions, edge wear or fine grain. Strength, scale and seed control the pattern. Anisotropy stretches the specular lobe and thin film adds angle-dependent color. **Glass & caustics** controls dispersion, absorption and light concentrated on the floor by a transparent material.
 
+In **Glass & caustics**, choose **Glass optics → Spectral** with a transparent finish and nonzero dispersion. The renderer approximates dispersion by sampling wavelengths within three color bands. Signed surfaces support entry and exit refraction. Unsigned fractal fields use a thin shell. Raising **Floor caustics** switches to CPU rendering. Spectral caustics use up to 8,192 paths per light and a 256 × 256 photon map. The map is prepared in a worker when available.
+
 ## 3D Apollonian gasket
 
 Select **Apollonian gasket** below the six original shapes. It starts with the **Neutral** palette and **White porcelain** finish. When you leave the gasket, the previous palette and finish return. Any palette or finish you explicitly changed carries over independently.
@@ -243,8 +257,9 @@ Increase **Base iterations** to add smaller spheres. The packing has a finite de
 Studio previews and final renders can use different engines. Outside Windows, WebGL 2 can draw a preview while a WebGPU pipeline compiles. On Windows, WebGPU is available by explicit selection in **Studio → Render → Engine**.
 
 - **GPU support** covers procedural Studio lighting with a seamless floor. Auto prefers WebGL 2 for photographic lights, physical transport, AgX, HDR panoramas, transparent finishes, custom floors, pedestals, diffusion and traced reflections. WebGL 2 requires floating-point filtering for HDR maps. It caches the reflection mipmaps, diffuse irradiance and importance distribution. Explicit WebGPU selection can fall back to CPU for the extended features. Walls, surface imperfections, anisotropy, thin film, glass with caustics, haze and diagnostic layers can also switch rendering to CPU. GPU and CPU shading can differ.
+- **Ray marching** uses nested bounds on the classic untwisted Menger sponge to reject empty tunnels. WebGL 2 also groups Apollonian gasket spheres into bounded clusters. Several families can skip a whole shadow ray when a conservative distance bound proves the path is clear.
 - **Auto GPU calibration** in **Studio → Render** adjusts WebGL 2 motion previews in bounded steps using the median of five timings. It combines GPU time with elapsed time when timer queries are available. The browser remembers up to 48 local settings for a week. Choose **Reset calibration** to clear them or turn calibration off for standard sizing. The renderer reuses recently compiled programs and checks for shader completion asynchronously on supported worker contexts.
-- **GPU accumulation** is opt-in under **Render**. It keeps linear samples and convergence on WebGL 2 for eligible full viewport renders with at least eight samples and 65,536 pixels. The upper bound is 1.6 million pixels, or 640,000 when the browser reports 4 GB of device memory or less. Progress previews use GPU filtering, bloom and tone mapping. Final pixels use the full display transform after asynchronous readback. Time limits, regions, AgX, film grain, chromatic aberration and exports use the strip accumulator. Disable GPU accumulation to save graphics memory or if a driver performs better with strips.
+- **GPU accumulation** is opt-in under **Render**. It keeps linear samples and convergence on WebGL 2 for eligible full viewport renders with at least eight samples and 65,536 pixels. The upper bound is 1.6 million pixels, or 640,000 when the browser reports 4 GB of device memory or less. Progress previews use GPU filtering, bloom and tone mapping. With denoising enabled, WebGL 2 also filters final frames up to one million pixels using the same depth, normal, alpha and color tests as the CPU filter. Larger frames retain CPU filtering. Final pixels use the full display transform after asynchronous readback. Time limits, regions, AgX, film grain, chromatic aberration and exports use the strip accumulator. Disable GPU accumulation to save graphics memory or if a driver performs better with strips.
 - **Workload** adjusts CPU concurrency or GPU strip size and pacing. Battery saver caps the workload at 45%. The slider does not measure GPU utilization.
 - **Deep zoom** uses double-precision CPU calculations at 800× and above. Studio can switch earlier when the camera is very close. The zoom control reaches 100,000,000×. Visible detail depends on the formula, iteration count and chosen surface.
 - **Motion** can temporarily soften detail. During perspective navigation the CPU projects recent surface samples from stored ray depths. New samples fill gaps. Adaptive motion previews omit lens sampling and indirect bounces. Pause to refine the view.
@@ -267,7 +282,7 @@ Open **Studio → Render** with **Auto** or **WebGL 2** selected. These navigati
 - **Target FPS** sets a display target of 30, 45, 60 (default), 90 or 120 frames per second. Actual rates depend on the display refresh rate, GPU, browser and scene complexity.
 - **Adaptive** updates the camera independently while the worker traces the next preview in strips. It retains the last complete frame, including surface normals and depth. During motion it uses the usual adaptive resolution and simplified preview lighting. It never uses motion history for a settled render or export.
 - **Native** traces each new view at the full Studio viewport size, with the selected sampling, bounces and post-processing. This disables prediction and temporal reuse. Complex scenes can take seconds per frame.
-- **Motion settings** control depth reprojection, temporal accumulation, geometry caching and camera prediction. Reprojection enables the other three options for perspective views. The cache can reuse alternating samples on smooth patches. The renderer checks depth, normals and brightness and refreshes previously skipped samples. Temporal accumulation uses subpixel offsets and limits old colours to the current neighbourhood.
+- **Motion settings** control depth reprojection, temporal accumulation, geometry caching and camera prediction. Reprojection enables the other three options for perspective views. The cache can reuse alternating samples on smooth patches. It refreshes more pixels during zoom or rotation and reduces the contribution of old samples as their screen displacement grows. The renderer checks depth, normals and brightness and refreshes previously skipped samples. Temporal accumulation uses subpixel offsets and limits old colours to the current neighbourhood.
 - **Temporal upscaling** can double the preview width and height when there is time and display space. It requires adaptive perspective motion, reprojection and temporal accumulation, with at most 200,000 source pixels. It checks depth and surface normals to reject mismatched history. Battery saver disables it.
 - **Live statistics** shows **Displayed** for completed canvas updates and **Fresh renders** for completed trace passes, which can include cached samples. **Reused samples** estimates the share skipped during a pass. **GPU trace** reports asynchronous GPU timing when available. **Trace** reports elapsed time otherwise.
 
@@ -294,9 +309,9 @@ node tests/benchmark.cjs --compare-sampling
 
 With Python Playwright and Chromium installed, run `python tests/panel.py` to check the controls with mouse and touch input at desktop and mobile sizes.
 
-Run `python tests/animation.py` with Playwright, Chromium, FFmpeg and ffprobe to check camera path restoration and decode both animation formats. Pass the standalone HTML path as an optional argument to test that build.
+Run `python tests/animation.py` with Playwright, Chromium, FFmpeg and ffprobe to check camera path restoration, decode both animation formats and export a small 2,048-sample Ultra still. Pass the standalone HTML path as an optional argument to test that build.
 
-Run `python tests/navigation.py` with Playwright and Chromium with SwiftShader support to exercise the Windows policy, CPU navigation, isolated WebGL presentation, buffer swaps, history invalidation, geometry reuse, temporal upscaling, glass, pedestals, float fallback and the WebGL and WebGPU shaders for all 15 shapes. This test runs under software graphics. It verifies CPU fallback first, then simulates a hardware adapter name to exercise the accelerated path. Native Windows drivers require a separate check.
+Run `python tests/navigation.py` with Playwright and Chromium with SwiftShader support to exercise the Windows policy, CPU navigation, isolated WebGL presentation, buffer swaps, history invalidation, geometry reuse, temporal upscaling, the profiler, spectral glass, global illumination, GPU denoising, pedestals, float fallback and the WebGL and WebGPU shaders for all 15 shapes. This test runs under software graphics. It verifies CPU fallback first, then simulates a hardware adapter name to exercise the accelerated path. Native Windows drivers require a separate check.
 
 The tests compare matched rays in moving and stationary frames for all 15 families, check variation geometry and follow representative surfaces to 32,768×. They also check palette tints on every finish, independent light colors and positions, floor reflections, floating height, shadows, backdrop colors, and tone adjustments. Studio checks include all 39 finishes, all nine environment maps, surface properties, camera projection, progressive pass determinism, secondary bounces, transparent coverage and bloom across image bands.
 

@@ -80,7 +80,7 @@ function progressiveGL(gl,trace){
       state.z=n;
       color+=x;
       if(options.y<=0.||mod(n,4.)!=0.)return;
-      float minimum=color.a>0.&&color.a<n?32.:texelFetch(guide,p,0).w>0.?options.z:4.;
+      float minimum=color.a>0.&&color.a<n?32.:texelFetch(guide,p,0).w>0.?options.z:display.x;
       float limit=options.y*(.12+dot(color.rgb,vec3(1./(3.*n))));
       if(n>=minimum&&state.y<limit*limit*n*(n-1.))state.x=0.;
     }`)
@@ -99,6 +99,33 @@ function progressiveGL(gl,trace){
       ivec2 p=ivec2(gl_FragCoord.xy);
       color=texelFetch(src,p,0)*(options.x/texelFetch(stats,p,0).z);
     }`)
+  // Match sampling.js in linear light, including the unfiltered border
+  // and independent alpha. Compile only when a final frame needs it.
+  let bilateral
+  function filter(){
+    return pass(`
+      void main(){
+        ivec2 p=ivec2(gl_FragCoord.xy),size=textureSize(src,0);
+        color=texelFetch(src,p,0);
+        vec4 g=texelFetch(stats,p,0);
+        if(color.a==0.||g.w==0.||any(equal(p,ivec2(0)))||any(equal(p,size-1)))return;
+        float detail=options.y;
+        float dzScale=(18.+140.*detail)/max(.005,abs(g.w));
+        float dcScale=(1.+18.*detail)/(options.x+color.r+color.g+color.b);
+        vec3 sum=vec3(0.);
+        float total=0.;
+        for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+          ivec2 q=p+ivec2(x,y);
+          vec4 h=texelFetch(stats,q,0),v=texelFetch(src,q,0);
+          if(h.w*g.w<=0.||v.a!=color.a)continue;
+          float dz=(h.w-g.w)*dzScale;
+          float dc=dcScale*dot(abs(v.rgb-color.rgb),vec3(1.));
+          float w=1./(1.+dz*dz+dc*dc+max(0.,1.-dot(g.xyz,h.xyz))*(6.+48.*detail)+.4*float(x*x+y*y));
+          total+=w;sum+=v.rgb*w;
+        }
+        if(total>0.)color.rgb=mix(color.rgb,sum/total,options.w);
+      }`)
+  }
   // Lightweight preview only. The final float sum goes through the same
   // full-resolution filter and photographic transform as CPU rendering.
   const preview=pass(`
@@ -126,18 +153,24 @@ function progressiveGL(gl,trace){
       if(display.z>0.)x=x*(2.51*x+.03)/(x*(2.43*x+.59)+.14);
       color=vec4((pow(max(vec3(0.),x),vec3(1./2.2))-.5)*display.w+.5,1.);
     }`)
-  async function read(w,h,byte=false,pair=false){
+  async function read(w,h,byte=false,pair=false,filtered=null){
+    const planes=filtered?3:pair?2:1
     const count=w*h*4,bytes=count*(byte?1:4)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pack)
-    gl.bufferData(gl.PIXEL_PACK_BUFFER,bytes*(pair?2:1),gl.STREAM_READ)
+    gl.bufferData(gl.PIXEL_PACK_BUFFER,bytes*planes,gl.STREAM_READ)
     for(let i=0;i<=(pair?1:0);i++){
       gl.readBuffer(gl.COLOR_ATTACHMENT0+i)
       gl.readPixels(0,0,w,h,gl.RGBA,byte?gl.UNSIGNED_BYTE:gl.FLOAT,i*bytes)
     }
+    if(filtered){
+      filtered.use(w,h,true)
+      gl.readBuffer(gl.COLOR_ATTACHMENT0)
+      gl.readPixels(0,0,w,h,gl.RGBA,gl.FLOAT,2*bytes)
+    }
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null)
     await glStripDone(gl)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pack)
-    const output=byte?new Uint8ClampedArray(count):new Float32Array(count*(pair?2:1))
+    const output=byte?new Uint8ClampedArray(count):new Float32Array(count*planes)
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,output)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null)
     if(gl.getError())throw Error('GPU accumulation readback failed')
@@ -152,8 +185,9 @@ function progressiveGL(gl,trace){
     gl.viewport(0,from,w,rows)
     trace({...s,masked:!!(pass&&adaptive)},front.textures[1])
     back.use(w,h)
-    const opts=[n,adaptive?s.threshold:0,s.properties[1]>.6?16:8,n>1?s.denoise:0]
-    accumulate([...front.textures,...sample.textures],opts)
+    const opts=[n,adaptive?s.threshold:0,s.properties[1]>.6||s.properties[3]>.3?16:8,n>1?s.denoise:0]
+    const floorMinimum=s.transport==='Global illumination'&&s.bounces?16:s.areaShadows?8:4
+    accumulate([...front.textures,...sample.textures],opts,[floorMinimum,0,0,0])
     if(from+rows<h){await glStripDone(gl);return {}}
     if(adaptive&&n%4===0){
       const x=Math.ceil(w/16),y=Math.ceil(h/16)
@@ -167,8 +201,17 @@ function progressiveGL(gl,trace){
     if(n===s.samples||!remaining){
       sample.use(w,h,true)
       resolve(back.textures,opts)
-      const data=await read(w,h,false,true)
-      return {remaining,data}
+      // Reuse the obsolete front buffer. Keep raw data for the comparison
+      // view and subsequent tone edits. Bound the extra readback on mobile.
+      const filtered=!!(opts[3]&&!s.layer&&w*h<=1000000)
+      if(filtered){
+        bilateral??=filter()
+        front.use(w,h,true)
+        bilateral(sample.textures,[n,s.preserve??.75,0,s.denoise])
+        sample.use(w,h,true)
+      }
+      const data=await read(w,h,false,true,filtered?front:null)
+      return {remaining,data,filtered}
     }
     if(s.showPass){
       screen.use(w,h)

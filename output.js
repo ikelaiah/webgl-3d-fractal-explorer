@@ -13,6 +13,8 @@ function createOutput(){
   const orientation=$('#orientation'),format=$('#format'),batch=$('#batchList')
   const movie=()=>format.value.startsWith('Camera ')
   const rate=()=>+$('#movieFPS').value
+  const offline=$('#offline')
+  const still=()=>studio&&['PNG','PNG 16-bit','Radiance HDR'].includes(format.value)
   const transparent=$('#transparent'),button=$('#exportStart'),details=$('#exportStatus')
   const count=slider('Samples per pixel',1,1024,1,'',$('#exportRanges'))
   const checks=Object.entries(materials).map(([id,m])=>{
@@ -79,6 +81,7 @@ function createOutput(){
   function cancel(){
     if(!active)return
     active.encoder?.close?.()
+    active.stopPhotons?.()
     processor.cancel()
     clearTimeout(active.deadline)
     if(!active.exporting&&active.s?.fullDetail){
@@ -171,11 +174,11 @@ function createOutput(){
   }
   async function display(state,sum,guide,done,depths){
     const {s,pass}=state
-    const result=policy.windows&&!localOnly?await processor.run(s,sum,guide,pass,done):null
+    const result=policy.windows&&!localOnly?await processor.run(s,sum,guide,pass,done,state.prepared):null
     if(!live(state))return
     let pixels=result?.pixels,raw=result?.raw
     if(!result){
-      const filtered=denoise(s,sum,guide,pass)
+      const filtered=state.prepared||denoise(s,sum,guide,pass)
       pixels=await developViewport(s,filtered,pass,()=>live(state))
       if(!live(state))return
       raw=done&&filtered!==sum?await developViewport(s,sum,pass,()=>live(state)):null
@@ -212,7 +215,9 @@ function createOutput(){
         if(!timed&&!s.reduced&&!s.region){
           // Single-sample images never use the denoiser. Keep just depth
           // for camera motion and release the full normal buffer.
-          frameCache={key:studioFrameKey(s),sum,depths,guide:state.pass>1?acc.guide:null,pass:state.pass}
+          // Release the optional third readback plane after display.
+          frameCache={key:studioFrameKey(s),sum:state.prepared?sum.slice():sum,depths,
+            guide:state.prepared?acc.guide.slice():state.pass>1?acc.guide:null,pass:state.pass}
         }
         complete(state,timed)
         return
@@ -227,7 +232,10 @@ function createOutput(){
     const {s,pass,from,to,exporting,acc}=state
     const offsetX=!s.studio&&s.samples>1?(pass+1)*.754877666%1-.5:0
     const offsetY=!s.studio&&s.samples>1?(pass+1)*.569840291%1-.5:0
-    const frame={...s,pass,offsetX,offsetY,linear:s.studio}
+    const pose=state.blur?cameraFrame(state.base,cameraPath.pose(
+      shutterTime(state.index,state.list.length,pass,s.samples,s.shutterAngle))):s
+    const frame={...pose,pass,offsetX,offsetY,linear:s.studio}
+    if(state.blur&&s.photonKey)frame.photonKey=s.photonKey
     if(state.batchGL){
       frame.batchGL=true
       frame.showPass=!pass||performance.now()-state.displayed>220
@@ -246,7 +254,8 @@ function createOutput(){
           acc.remaining=result.remaining
           if(result.data){
             const split=s.w*s.h*4
-            acc.guide=result.data.subarray(split)
+            acc.guide=result.data.subarray(split,2*split)
+            if(result.filtered)state.prepared=result.data.subarray(2*split)
             acc.resolve=()=>result.data.subarray(0,split)
           }else{
             state.pass++
@@ -295,6 +304,33 @@ function createOutput(){
     progress(state,0,true)
     sample(state)
   }
+  async function lightMap(state,s){
+    const frame={...s,refH:640}
+    if(!localOnly){
+      const url=URL.createObjectURL(workerSource())
+      let worker
+      try{
+        worker=new Worker(url,{name:'Forma caustics'})
+        return await new Promise((resolve,reject)=>{
+          state.stopPhotons=()=>{worker.terminate();resolve(null)}
+          worker.onmessage=e=>resolve(e.data)
+          worker.onerror=worker.onmessageerror=reject
+          worker.postMessage({s:frame,photonPass:true})
+        })
+      }catch{
+        // Browser policies may prohibit blob workers. Yield between batches.
+      }finally{
+        URL.revokeObjectURL(url);worker?.terminate();state.stopPhotons=null
+      }
+    }
+    const tracer=renderer(frame),count=s.spectral?8192:2048
+    let map
+    for(let i=0;i<count&&live(state);i+=64){
+      map=tracer.photons(i,i+64,map)
+      await new Promise(resolve=>setTimeout(resolve,0))
+    }
+    return map
+  }
   async function runItem(state){
     const s=state.s=state.list[state.index]
     state.top=0
@@ -308,11 +344,17 @@ function createOutput(){
       }else if(!state.encoder&&state.mode==='Camera APNG')state.encoder=formats.png(s.w,s.h,8,state.list.length,rate())
       else if(!state.encoder)state.encoder=formats.png(s.w,s.h,state.mode==='PNG 16-bit'?16:8,state.mode==='Turntable APNG'?state.list.length:1,+$('#fps').value)
     }
-    state.backend=await lab.hardware.choose(s)
+    // A long exposure spanning the GPU precision boundary must use
+    // double precision for the whole frame, including every export band.
+    state.backend=state.blur&&state.deep?null:await lab.hardware.choose(s)
     if(!live(state))return
     if(s.studio&&s.properties[3]>.1&&s.caustics&&!s.transparent){
       const key=JSON.stringify([s.key,s.kind,s.variant,s.iterations,s.material,s.properties,s.power,s.twist])
-      if(cache?.key!==key)cache={key,map:renderer({...s,refH:640}).photons()}
+      if(cache?.key!==key){
+        const map=await lightMap(state,s)
+        if(!live(state))return
+        cache={key,map}
+      }
       s.photonKey=key;state.photons=cache.map
     }
     startBand(state)
@@ -342,14 +384,17 @@ function createOutput(){
   function begin(s,exporting=false){
     frameCache=null
     const mode=exporting?format.value:'View'
+    const blur=exporting&&movie()&&s.shutterAngle>0&&s.samples>1
+    if(blur)s.adaptive=false
+    const deep=blur&&cameraPath.snapshot().some(p=>p.zoom>=800||p.distance<.005)
     const list=sequence(s,mode)
     if(!list.length){$('#exportInfo').textContent='Select at least one material.';return}
-    const state=active={list,mode,index:0,exporting,files:[],start:performance.now(),updated:0,paused:0,displayed:0,name:filename()}
+    const state=active={list,mode,base:s,blur,deep,index:0,exporting,files:[],start:performance.now(),updated:0,paused:0,displayed:0,name:filename()}
     $('#pauseRender').textContent=$('#exportPause').textContent='Pause'
     if(exporting){
       lock(true)
       $('#exportText').textContent='Preparing render…'
-      if(mode==='PNG'&&!+resolution.value&&!s.transparent&&current&&!current.cached&&!current.reduced&&!current.preview&&!current.intermediate&&!current.region&&
+      if(mode==='PNG'&&!s.offline&&!+resolution.value&&!s.transparent&&current&&!current.cached&&!current.reduced&&!current.preview&&!current.intermediate&&!current.region&&
           (studio?latest===current&&latest.samples===s.samples:s.samples===1&&!engine.classList.contains('busy'))){
         ;(surface.hidden?view:surface).toBlob(blob=>{
           if(!live(state))return
@@ -378,9 +423,17 @@ function createOutput(){
       w+=w%2;h+=h%2
     }
     const transparentPNG=transparent.checked&&format.value!=='Radiance HDR'&&format.value!=='Camera WebM'
-    return {...s,w,h,refW:w,refH:h,transparent:transparentPNG,samples:+count.value}
+    const ultra=still()&&offline.selectedIndex
+    if(ultra){
+      // Fixed sampling for offline stills. Preserve the chosen lighting,
+      // material and lens. Never reuse a converged or timed viewport.
+      Object.assign(s,{offline:true,adaptive:false,bounces:Math.max(s.bounces,ultra===1?8:12)})
+    }
+    return {...s,w,h,refW:w,refH:h,transparent:transparentPNG,samples:ultra?2048*ultra:+count.value}
   }
   function describe(){
+    offline.parentElement.hidden=!still()
+    count.parentElement.hidden=!!(still()&&offline.selectedIndex)
     orientation.parentElement.hidden=!+resolution.value
     const anim=format.value==='Turntable APNG'
     $('#turntable').hidden=!anim
@@ -393,11 +446,13 @@ function createOutput(){
     button.disabled=!n
     $('#exportInfo').textContent=s.w+' × '+s.h+' · '+n+' image'+(n===1?'':'s')+' · '+(n*s.w*s.h*s.samples/1e6).toFixed(1)+'M camera rays maximum. '+
       (movie()?(!n?'Add two views under Camera → Camera path. ':cameraPath.seconds+' s at '+rate()+' fps. '):'')+
+      (s.offline?'Fixed sampling · '+s.bounces+' bounces. Long render. ':movie()&&s.shutterAngle?
+        (s.samples>1?s.shutterAngle+'° shutter. ':'Use two or more samples for motion blur. '):'')+
       (large?'Large in-memory export. Fewer frames or smaller dimensions reduce memory use.':!n?(movie()?'':'Select finishes below.'):s.transparent?'Sculpture only.':anim?'One full orbit, looping PNG.':s.samples===1&&s.dof?'Select two or more samples for lens blur.':'')
     button.textContent='Save '+format.value
   }
   count.oninput=()=>{count.sync();describe()}
-  for(const el of [orientation,resolution,transparent,$('#frames'),$('#movieFPS')])el.onchange=describe
+  for(const el of [offline,orientation,resolution,transparent,$('#frames'),$('#movieFPS')])el.onchange=describe
   format.onchange=()=>{
     if(movie()&&!+resolution.value)resolution.value='1280'
     if(format.value==='Turntable APNG'){resolution.value='640';count.value=1;count.sync()}
@@ -414,6 +469,7 @@ function createOutput(){
   function open(){
     clearTimeout(refineTimer)
     cameraPath.stop()
+    offline.selectedIndex=0
     editor.arm(false)
     if(autoZoom)setAuto(false)
     if(spin.checked){spin.checked=false;request()}

@@ -86,7 +86,7 @@ function appearance(s){
 
 // A unit enclosing sphere and four equal tangent spheres form a 3D Descartes
 // configuration. Store each as (signed curvature, curvature * center).
-function gasketSpheres(iterations,variant){
+function gasketSpheres(iterations,variant,clustered=false){
   // Curvature 42 gives 124 distinct representatives, within the 128 WebGL slots.
   const maxBend=42
   if(!gasketSpheres.all){
@@ -127,10 +127,40 @@ function gasketSpheres(iterations,variant){
     })
     gasketSpheres.data=new Float32Array(balls.flat())
     gasketSpheres.cells=[]
+    gasketSpheres.tree=null
     gasketSpheres.limit=limit
     gasketSpheres.variant=variant
   }
-  return gasketSpheres.data
+  if(clustered&&!gasketSpheres.tree){
+    // Group the folded chamber into leaves of eight on the longest
+    // spatial axis. Keep the largest spheres first to tighten the search.
+    const data=gasketSpheres.data,ordered=[],bounds=[]
+    const ids=Array.from({length:data.length/4},(_,i)=>4*i)
+    function split(list){
+      const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x)
+      for(const i of list)for(let j=0;j<3;j++){
+        lo[j]=Math.min(lo[j],data[i+j]);hi[j]=Math.max(hi[j],data[i+j])
+      }
+      if(list.length>8){
+        const span=hi.map((x,j)=>x-lo[j]),axis=span.indexOf(Math.max(...span))
+        list.sort((i,j)=>data[i+axis]-data[j+axis])
+        const half=8*Math.ceil(list.length/16)
+        split(list.slice(0,half));split(list.slice(half))
+        return
+      }
+      const [x,y,z]=hi.map((v,j)=>(v+lo[j])*.5)
+      let radius=0
+      for(const i of list){
+        radius=Math.max(radius,Math.hypot(x-data[i],y-data[i+1],z-data[i+2])+data[i+3])
+        ordered.push(...data.subarray(i,i+4))
+      }
+      bounds.push(x,y,z,radius+.000002)
+    }
+    if(ids.length)split(ids.splice(0,8))
+    if(ids.length)split(ids)
+    gasketSpheres.tree={balls:new Float32Array(ordered),bounds:new Float32Array(bounds)}
+  }
+  return clustered?gasketSpheres.tree:gasketSpheres.data
 }
 
 // Fold scale, world-to-fractal scale and minimum squared inversion radius.
@@ -482,6 +512,25 @@ function renderer(s) {
     return [x/n,y/n,z/n]
   }
   const radiusLimit=marchRadius(s)
+  // The classic Menger fold maps an exterior distance to exactly three
+  // times that distance. Reject only segments entirely outside the root
+  // cube or inside one of its three first-level tunnels. Keep the original
+  // stepping sequence for every potential hit, including subpixel hits.
+  const sponge=studio&&kind===1&&!variant&&!twist&&!s.sample
+  function emptySponge(o,dir,start,end){
+    const pad=.000002+(end+.015*s.distance)*.46*scale/refH
+    const radius=.75+pad
+    for(let k=0;k<3;k++){
+      const v=dir[k]
+      if(abs(v)<1e-10){if(abs(o[k])>radius+1e-8)return true;continue}
+      const a=(-radius-o[k])/v,b=(radius-o[k])/v
+      start=max(start,min(a,b));end=min(end,max(a,b))
+      if(start>end)return true
+    }
+    let inside=0
+    for(let k=0;k<3;k++)if(max(abs(o[k]+start*dir[k]),abs(o[k]+end*dir[k]))<.25-pad)inside++
+    return inside>=2
+  }
   let clearance
   function trace(dir,picking=false,origin=eye,end=8){
     clearance=1
@@ -493,7 +542,7 @@ function renderer(s) {
       const half=sqrt(disc)
       t=max(0,-projection-half)
       end=min(end,half-projection)
-      if(t>end)return
+      if(t>end||sponge&&emptySponge(origin,dir,t,end))return
     }
     for(let i=0;i<(picking?450:180);i++){
       let x=origin[0]+t*dir[0],y=origin[1]+t*dir[1],z=origin[2]+t*dir[2]
@@ -530,16 +579,27 @@ function renderer(s) {
   }
   // March from the actual shading point toward each light. The smallest
   // angular clearance along this segment estimates the shadow penumbra.
+  const area=studio&&s.areaShadows&&!s.preview&&s.samples>1
+  const shadowRadius2=area||kind>=7||sharpness<10?9:2.56
   function visibility(x,y,z,lx,ly,lz,range,e,hard=false){
     const b=x*lx+y*ly+z*lz
     // Allow room for a broad penumbra beyond the object silhouette.
-    const disc=b*b+(kind>=7||sharpness<10?9:2.56)-x*x-y*y-z*z
+    const disc=b*b+shadowRadius2-x*x-y*y-z*z
     if(disc<=0)return 1
     const edge=sqrt(disc),end=min(range,edge-b)
     let t=max(e*3,-b-edge),vis=1
     // Even the widest penumbra is clear when sharp*d/t >= 1 for
     // every point in the segment. Otherwise keep every original step.
-    if(bounded&&t<end&&clearSegment(x,y,z,lx,ly,lz,b,t,end,hard?300:sharpness))return 1
+    if(t>=end)return 1
+    if(bounded&&clearSegment(x,y,z,lx,ly,lz,b,t,end,area?2*end/e:hard?300:sharpness))return 1
+    if(area){
+      for(let i=0;i<48&&t<end;i++){
+        const d=field(x+t*lx,y+t*ly,z+t*lz)
+        if(d<e*.5)return 0
+        t+=.85*d
+      }
+      return 1
+    }
     for(let i=0;i<48&&t<end;i++){
       const d=field(x+t*lx,y+t*ly,z+t*lz)
       vis=min(vis,(hard?300:sharpness)*d/t)

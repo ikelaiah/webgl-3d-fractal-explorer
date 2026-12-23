@@ -534,6 +534,10 @@ function workerSource(){
 let map,lightMap
 onmessage=({data})=>{
  const {s,updateHDR,updatePhotons}=data
+ if(data.photonPass){
+   const photons=renderer(s).photons()
+   postMessage(photons,[photons.buffer]);return
+ }
  if(updateHDR)map=updateHDR
  if(updatePhotons)lightMap=updatePhotons
  if(s.hdrId)s.hdr=map
@@ -700,7 +704,7 @@ function receive({data:{id,start,pixels,depth,guides}}){
 }
 function cpu(s,{from=0,to=s.h,update,tile,mask,guide,photons,exporting=false,finish:complete=finish}={}){
   const n=s.w*(to-from)
-  const grid=policy.windows&&s.studio&&s.preview&&!s.ortho&&!localOnly
+  const grid=policy.windows&&s.studio&&s.preview&&!s.ortho&&!s.distortion&&!localOnly
   const cap=localOnly?1:lab.workerLimit(s.load)
   const limit=grid&&moving()&&$('#workers').value==='auto'?navigation.limit(cap):cap
   const tilePixels=localOnly?(policy.windows?768:1536):policy.windows&&!exporting?2048:4096
@@ -732,7 +736,7 @@ function publish(ready){
   const {s,pixels}=ready
   if(s.region){lab.publishRegion(s,pixels);return}
   photo.paint(ready)
-  if(!s.ortho)motionFor(s).remember({s,pixels,depths:ready.depths})
+  if(!s.ortho&&!s.distortion)motionFor(s).remember({s,pixels,depths:ready.depths})
   if(view.width!==s.w)view.width=s.w
   if(view.height!==s.h)view.height=s.h
   ctx.putImageData(new ImageData(pixels,s.w),0,0)
@@ -743,7 +747,7 @@ function finish(ready){
   lab.record(s,cpuLabel(s.load,ready.limit),performance.now()-ready.started)
   if(s.preview){
     const stationary=policy.windows&&!frame&&s===current
-    if(s.ortho||stationary)publish(ready)
+    if(s.ortho||s.distortion||stationary)publish(ready)
     else motionFor(s).remember({s,pixels:ready.pixels,depths:ready.depths})
     const elapsed=Math.max(1,performance.now()-ready.started)
     if(policy.windows){
@@ -752,7 +756,7 @@ function finish(ready){
     }else if(elapsed>55||elapsed<30)cpuPixels=Math.max(6000,Math.min(90000,cpuPixels*(elapsed>55?.8:1.14)))
     // The animation loop will project these samples at the latest pose.
     if(frame)return
-    if(!s.ortho&&!stationary&&motionFor(current).present(current))surface.hidden=true
+    if(!s.ortho&&!s.distortion&&!stationary&&motionFor(current).present(current))surface.hidden=true
     rest()
   }else{
     publish(ready)
@@ -897,7 +901,7 @@ function draw(preview,intermediate=false,fullDetail=false,now=performance.now())
   const options=studioEngine==='WebGL 2'&&preview&&moving()?lab.cadence.settings():null
   if(!options)cadence.reset()
   else if(options.native){s.w=s.refW;s.h=s.refH}
-  else if(s.ortho)options.reproject=options.temporal=options.cache=options.predict=false
+  else if(s.ortho||s.distortion)options.reproject=options.temporal=options.cache=options.predict=false
   if(studio&&(preview||intermediate)&&!options?.native){
     s.level=0;s.bounces=0;s.samples=1;s.bloom=0
   }
@@ -950,7 +954,7 @@ function draw(preview,intermediate=false,fullDetail=false,now=performance.now())
         }})
       }else cpu(s)
     }
-    if(preview&&!s.ortho&&(!policy.windows||moving())&&motionFor(s).present(s))surface.hidden=true
+    if(preview&&!s.ortho&&!s.distortion&&(!policy.windows||moving())&&motionFor(s).present(s))surface.hidden=true
   }
 }
 function request(keepOpening=false){

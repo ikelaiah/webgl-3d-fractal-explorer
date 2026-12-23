@@ -1,3 +1,14 @@
+// Quantiles are per completed operation. GPU queries may arrive late or
+// be unavailable, so never interpret missing timings as zero-cost work.
+function profileSummary(stages){
+  return Object.entries(stages).flatMap(([label,values])=>{
+    const valid=values.filter(x=>Number.isFinite(x)&&x>=0).sort((a,b)=>a-b)
+    if(!valid.length)return []
+    const at=q=>valid[Math.ceil(valid.length*q)-1].toFixed(1)
+    return [label+'  '+at(.5)+' / '+at(.95)+' ms  ('+valid.length+')']
+  }).join('\n')
+}
+
 // Isolated benchmark. Never switch the user's device or replace a scene.
 // Keep the same camera path, lights and pixel count for each measured run.
 function createBenchmark(){
@@ -54,7 +65,13 @@ function createBenchmark(){
     task.device=device
     const sample=device?async s=>(await device.sample(s,0,h))[0]:cpu(task)
     let first=0,fresh=0,shown=0,pending=false,presenting=false,error,lastSerial
-    const timings=[]
+    const timings=[],trace=[],present=[],intervals=[],reuse=[],passes=[]
+    let lastPaint
+    function painted(){
+      const t=now()
+      if(lastPaint!=null)intervals.push(t-lastPaint)
+      lastPaint=t;shown++
+    }
     const start=now()
     status.textContent='Testing '+mode+'…'
     const initial=pose(0)
@@ -75,22 +92,26 @@ function createBenchmark(){
       const s=pose(t)
       if(!pending){
         pending=true
+        const sent=now()
         const draw=gl?device.strip({...s,resident:true,stream},0,h):sample(s)
         draw.then(data=>{
           if(task!==running)return
+          trace.push(now()-sent)
           if(gl){
+            if(data.stats?.reuse!=null)reuse.push(data.stats.reuse)
             if(!data.stats)throw Error('Motion timing unavailable')
             if(data.stats.gpuMs!=null)timings.push(data.stats.gpuMs)
-          }else{paint(s,data);shown++}
+          }else{paint(s,data);painted()}
           fresh++
         }).catch(e=>error=e).finally(()=>pending=false)
       }
       if(gl&&fresh&&!presenting){
         presenting=true
+        const sent=now()
         device.reframe(s,1,true).then(({bitmap,serial,warped})=>{
           if(!bitmap)return
           if(task===running&&(serial!==lastSerial||warped)){
-            ctx.drawImage(bitmap,0,0);shown++;lastSerial=serial
+            ctx.drawImage(bitmap,0,0);present.push(now()-sent);painted();lastSerial=serial
           }
           bitmap.close()
         }).catch(e=>error=e).finally(()=>presenting=false)
@@ -101,15 +122,19 @@ function createBenchmark(){
     const still={...pose(1),preview:false,samples:4,bounces:1}
     const sum=new Float32Array(w*h*4)
     for(let pass=0;pass<4;pass++){
-      const data=await sample({...still,pass})
+      const sent=now(),data=await sample({...still,pass})
+      passes.push(now()-sent)
       if(task!==running)return
       for(let i=0;i<sum.length;i++)sum[i]+=data[i]
     }
     paint(still,sum)
     const label=mode+(device?' · '+device.device:' · '+task.workers.length+' workers')
-    const timing=timings.length?(timings.reduce((a,b)=>a+b)/timings.length).toFixed(1)+' ms GPU':'GPU timer unavailable'
+    const timing=profileSummary({'Trace round trip':trace,'GPU trace':timings,'Presentation':present,
+      'Frame interval':intervals,'Still pass':passes})
+    const reuseLabel=reuse.length?'\nGeometry reused '+Math.round(100*reuse.reduce((a,b)=>a+b)/reuse.length)+'%':''
     scores.set(mode,label+'\n'+(shown/seconds).toFixed(1)+' displayed FPS · '+(fresh/seconds).toFixed(1)+
-      ' fresh FPS\nFirst preview '+Math.round(first)+' ms · still '+Math.round(now()-end)+' ms'+(gl?'\n'+timing:''))
+      ' fresh FPS\nFirst preview '+Math.round(first)+' ms · still '+Math.round(now()-end)+' ms'+reuseLabel+
+      '\nMedian / p95 (observations)\n'+timing+(gl&&!timings.length?'\nGPU timer unavailable':''))
     $('#scores').textContent=[...scores.values()].join('\n\n')
   }
   button.onclick=async()=>{

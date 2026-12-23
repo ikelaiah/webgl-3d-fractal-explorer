@@ -102,6 +102,13 @@ def exercise(browser, url):
         settle()
         assert page.evaluate("surface.hidden&&engine.textContent.startsWith('WebGL 2')")
     print('Isolated WebGL presentation and float fallback passed')
+    page.evaluate("()=>{$('#renderButton').click();$('#benchmark').open=true;$('#runTest').click()}")
+    page.wait_for_function("()=>$('#runTest').textContent==='Test selected engine'", timeout=35000)
+    report = page.locator('#scores').text_content()
+    assert 'Trace round trip' in report and 'Median / p95' in report and 'Still pass' in report, report
+    print('WebGL profiler passed')
+    page.evaluate("()=>$('#renderPanel').close()")
+    settle()
 
     # Exercise the renderers directly. Production rejects software WebGPU
     # adapters before creating a device, even in explicit WebGPU mode.
@@ -183,7 +190,14 @@ def exercise(browser, url):
         const [next]=await d.sample({...s,floorMaterial:'Mirror',absorption:3},0,s.h)
         if(!rgb.every(Number.isFinite)||!next.every(Number.isFinite)||!next.some((v,i)=>rgb[i]!==v))
           throw Error('Missing floor or glass response for '+name)
+        const [global]=await d.sample({...s,transport:'Global illumination',areaShadows:true,
+          squeeze:1.6,dof:true,distortion:.18},0,s.h)
+        if(!global.every(Number.isFinite)||!global.some((v,i)=>v!==rgb[i]))
+          throw Error('Global illumination and optics failed for '+name)
         if(name==='Crystal Showcase'){
+          const [bands]=await d.sample({...s,dispersion:.5,spectral:true},0,s.h)
+          const [classic]=await d.sample({...s,dispersion:.5},0,s.h)
+          if(!bands.every(Number.isFinite)||!bands.some((v,i)=>v!==classic[i]))throw Error('Missing spectral response')
           const [tinted]=await d.sample({...s,absorption:3},0,s.h)
           if(!tinted.some((v,i)=>rgb[i]!==v))throw Error('Glass absorption ignored')
           if(await lab.hardware.choose({...s,caustics:1}))throw Error('Photon path requires CPU')
@@ -198,7 +212,7 @@ def exercise(browser, url):
       const device=graphicsDevice('WebGL 2',0,0,true)
       try{
         for(const hdrId of ['', 'studio_small_03.hdr']){
-          const s={...scene(),hdrId,samples:12,bounces:1,w:64,h:48,refH:48,adaptive:true,transport:'Physical'}
+          const s={...scene(),hdrId,samples:12,bounces:1,w:64,h:48,refH:48,adaptive:true,transport:'Physical',denoise:.72,preserve:.63}
           const n=s.w*s.h,acc=accumulation(s,n)
           for(let pass=0;pass<s.samples;pass++){
             const [rgb,g]=await device.sample({...s,pass,skipGuide:!!pass},0,s.h,acc.active)
@@ -214,6 +228,10 @@ def exercise(browser, url):
           if(res.remaining!==acc.remaining||res.remaining===n)throw Error('GPU convergence mismatch')
           if(!res.data?.every(Number.isFinite)||!acc.guide.every((v,i)=>v===res.data[4*n+i]))
             throw Error('GPU guide mismatch')
+          if(!res.filtered||res.data.length!==12*n)throw Error('GPU denoiser failed')
+          const reference=denoise(s,res.data.subarray(0,4*n),acc.guide,s.samples)
+          if(reference.some((v,i)=>Math.abs(v-res.data[8*n+i])>.00001*(1+Math.abs(v))))
+            throw Error('GPU denoising mismatch')
           const expected=develop(s,acc.resolve(s.samples),s.samples)
           const actual=develop(s,res.data.subarray(0,4*n),s.samples)
           if(actual.some((v,i)=>Math.abs(v-expected[i])>1))throw Error('GPU accumulation mismatch')

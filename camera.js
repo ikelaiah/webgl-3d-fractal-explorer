@@ -46,6 +46,17 @@ function cameraFrame(s,p){
     focal:p.focal,aperture:p.aperture,focus:p.focus}
 }
 
+// Sample the shutter in a deterministic, interleaved order. Every band
+// of a given pass uses the same pose, even across pause and resume.
+function shutterTime(index,frames,pass,samples,angle){
+  const center=index/(frames-1)
+  if(!angle||samples<2)return center
+  const slot=(pass%2===0?pass/2:samples-1-(pass-1)/2)
+  const half=angle/(720*frames)
+  const a=Math.max(0,center-half),b=Math.min(1,center+half)
+  return a+(b-a)*(slot+.5)/samples
+}
+
 function createCameraPath(){
   const list=$('#cameraKeys'),slider=$('#scrub'),play=$('#playPath'),duration=$('#pathSeconds')
   let keys=[],start=null,run=0

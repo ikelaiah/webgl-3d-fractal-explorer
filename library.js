@@ -61,6 +61,12 @@ function createLibrary(){
     if(type!=='Materials'&&!Object.hasOwn(values,'placement'))photo.resetLights()
     if(type!=='Lighting'&&!Object.hasOwn(values,'diffusion'))$('#diffusion').selectedIndex=0
     if(type!=='Materials'&&!Object.hasOwn(values,'reflectionMode'))$('#reflectionMode').selectedIndex=0
+    if(type!=='Lighting'&&!Object.hasOwn(values,'glassOptics'))$('#glassOptics').selectedIndex=0
+    if(type!=='Materials'&&!Object.hasOwn(values,'shadowModel'))$('#shadowModel').selectedIndex=0
+    if(full)for(const name of ['Lens distortion','Bokeh aspect','Motion blur angle']){
+      const el=fields.get(name)
+      if(el&&!Object.hasOwn(values,name)){el.value=el.defaultValue;el.sync()}
+    }
     if(full&&!Object.hasOwn(values,'blades')){
       photo.resetCamera()
       $('#transport').selectedIndex=0

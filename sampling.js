@@ -7,6 +7,9 @@ function accumulation(s,n){
   const active=adaptive?new Uint8Array(n).fill(1):null
   const variance=adaptive?new Float32Array(n):null
   const counts=adaptive?new Uint16Array(n):null
+  // Rare receiver bounces and partial area-light occlusion can look
+  // converged when the first few samples all miss.
+  const floorMinimum=s.transport==='Global illumination'&&s.bounces?16:s.areaShadows?8:4
   let remaining=n
   function add(pixels,start,pass,geometry){
     // The first Studio sample is already linear RGBA. Tiles never overlap.
@@ -47,7 +50,7 @@ function accumulation(s,n){
       const i=k*4
       const alpha=sum[i+3]/pass
       const edge=alpha>0&&alpha<1
-      const minimum=edge?32:guide[i+3]>0?(s.properties[3]>.3||s.properties[1]>.6?16:8):4
+      const minimum=edge?32:guide[i+3]>0?(s.properties[3]>.3||s.properties[1]>.6?16:8):floorMinimum
       if(pass<minimum)continue
       const mean=(sum[i]+sum[i+1]+sum[i+2])/(3*pass)
       const limit=s.threshold*(.12+mean)
