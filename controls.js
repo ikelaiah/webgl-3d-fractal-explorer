@@ -23,11 +23,17 @@ function createStudioControls(){
     el.ondblclick=()=>{el.value=surfaceDefaults[material][i]*(index?1:100);el.oninput()}
     properties.push(el)
   }
+  const scatterRadius=range('#diffuseRanges','Scatter radius',.01,.6,.14,'',.01)
+  function syncOptics(){
+    $('#diffuseRanges').hidden=!$('#diffusion').selectedIndex
+  }
+  $('#diffusion').onchange=()=>{syncOptics();request()}
+  $('#reflectionMode').onchange=()=>{editLighting()}
   function finish(id){
     const props=edits.get(id)||surfaceDefaults[id]
     properties.forEach((el,i)=>read(el,props[i]*(i===4?1:100)))
   }
-  $('#resetFinish').onclick=()=>{edits.delete(material);finish(material);request()}
+  $('#resetFinish').onclick=()=>{edits.delete(material);finish(material);$('#diffusion').selectedIndex=0;read(scatterRadius,.14);syncOptics();request()}
   for(const name of Object.keys(studios))env.add(new Option(name,name))
   const rotation=range('#setRanges','Environment rotation',-180,180,0,'°')
   const power=range('#setRanges','Environment intensity',0,250,100)
@@ -51,6 +57,7 @@ function createStudioControls(){
   floor.onchange=editLighting
   pedestal.onchange=()=>{updateSet();editLighting()}
   function resetSet(){
+    $('#reflectionMode').selectedIndex=0
     env.selectedIndex=pedestal.selectedIndex=floor.selectedIndex=0
     read(rotation,0);read(power,100);read(radius,1.46);read(height,.22)
     sizes.forEach((el,i)=>read(el,[1.3,1.7,.85][i]))
@@ -134,7 +141,8 @@ function createStudioControls(){
     if(!enabled)arm(false)
   }
   function snapshot(){
-    return {properties:edits.get(material)||surfaceDefaults[material],environment:env.value,
+    return {diffusion:$('#diffusion').selectedIndex?+scatterRadius.value:0,traced:!!$('#reflectionMode').selectedIndex,
+      properties:edits.get(material)||surfaceDefaults[material],environment:env.value,
       rotation:+rotation.value,envPower:power.value/100,sizes:sizes.map(el=>+el.value),
       floorMaterial:floor.value,pedestal:pedestal.value,pedestalRadius:+radius.value,pedestalHeight:+height.value,
       focal:+focal.value,ortho:!!projection.selectedIndex,aperture:+aperture.value,focus:focus.value/100,
@@ -150,5 +158,8 @@ function createStudioControls(){
     })
     edits.set(id,safe)
   }
-  return {finish,mode,resetSet,snapshot,focusAt,arm,restoreFinish,showSettings,updateSet}
+  function setLens(p){
+    read(focal,p.focal);read(aperture,p.aperture);read(focus,p.focus*100);lensLabels()
+  }
+  return {syncOptics,setLens,finish,mode,resetSet,snapshot,focusAt,arm,restoreFinish,showSettings,updateSet}
 }

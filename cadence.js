@@ -1,7 +1,7 @@
 // Navigation settings are local to this browser. They never enter scene
 // snapshots, final passes, exports, or Windows device selection.
 function cadenceSettings(){
-  const ids=['targetFPS','navigationMode','reproject','temporal','reuseGeometry','predict','profile']
+  const ids=['targetFPS','navigationMode','reproject','temporal','reuseGeometry','predict','upscale','profile']
   const controls=ids.map(id=>$('#'+id))
   const read=el=>el.type==='checkbox'?el.checked:el.value
   let revision=0
@@ -18,14 +18,16 @@ function cadenceSettings(){
     const profile=$('#profile').value
     return {revision,native,reproject,profile,fps:native?Infinity:+$('#targetFPS').value,
       temporal:reproject&&$('#temporal').checked,cache:reproject&&$('#reuseGeometry').checked,
-      predict:reproject&&$('#predict').checked}
+      predict:reproject&&$('#predict').checked,
+      upscale:reproject&&$('#temporal').checked&&$('#upscale').checked&&profile!=='Battery saver'}
   }
   function show(){
     const options=settings()
     $('#cadence').hidden=!policy.windows||policy.resolve($('#device').value)!=='WebGL 2'
     $('#targetFPS').disabled=options.native
     $('#reproject').disabled=options.native
-    for(const el of controls.slice(3,6))el.disabled=!options.reproject
+    for(const el of controls.slice(3,7))el.disabled=!options.reproject
+    $('#upscale').disabled=!options.temporal||options.profile==='Battery saver'
     $('#cadenceNote').textContent=options.native?
       'Each frame uses the full viewport and selected samples. High quality can slow movement.':
       'The target applies to displayed frames. New samples refine motion and the settled image renders at full quality.'
@@ -36,7 +38,7 @@ function cadenceSettings(){
       const mode=profile.value
       $('#navigationMode').value=mode==='Native'?'Native':'Adaptive'
       $('#targetFPS').value=mode==='Battery saver'?30:mode==='Performance'?90:60
-      for(const el of controls.slice(2,6))el.checked=true
+      for(const el of controls.slice(2,7))el.checked=true
     }else if(el!==profile)profile.value='Custom'
     revision++
     try{localStorage.setItem('forma.cadence',JSON.stringify(Object.fromEntries(controls.map(c=>[c.id,read(c)]))))}catch{}
@@ -146,6 +148,9 @@ function createCadence(){
     c.duration=elapsed
     if(stats){
       c.device=backend.pace;c.frameId=stats.serial
+      const measured=tuning.measure(c.pose,c.options.profile,studioPixels,stats.width*stats.height/(c.pose.load||1),
+        elapsed,stats.gpuMs,c.options.fps)
+      if(measured!==null){studioPixels=measured;return}
       // Measure whole traces including scheduling. Hold a grid for
       // several frames to keep the history valid during calibration.
       if(!c.cost){c.cost=0;c.count=0}
@@ -183,4 +188,82 @@ async function nativeMotion(s,backend,live,processor){
       return result?.pixels||developViewport(scene,denoise(scene,sum,acc.guide,count),count,live)
     }
   }
+}
+
+// Learn during ordinary camera motion. No extra test renders, device probes
+// or synchronous timer reads. Timings and budgets stay local to this browser.
+function navigationTuner(){
+  const toggle=$('#calibrate'),note=$('#calibrationInfo'),storage='forma.gpu.v1'
+  const records=new Map()
+  let active='',samples=[],persist
+  try{
+    const saved=JSON.parse(localStorage.getItem(storage)||'{}')
+    toggle.checked=saved.enabled!==false
+    for(const [key,record] of saved.entries||[]){
+      if(Number.isFinite(record?.pixels)&&record.pixels>=4096&&record.pixels<=1650000&&
+        Date.now()-record.time<7*86400000)records.set(key,record)
+    }
+  }catch{}
+  function save(){
+    clearTimeout(persist)
+    try{localStorage.setItem(storage,JSON.stringify({enabled:toggle.checked,entries:[...records].slice(-48)}))}catch{}
+  }
+  function describe(){
+    const record=records.get(active)
+    note.textContent=!toggle.checked?'Using standard preview sizing.':record?
+      Math.round(record.pixels/1000)+'k preview pixels · '+Math.round(record.ms)+' ms · '+record.timer:
+      'Move the camera in WebGL 2 to learn a preview budget.'
+  }
+  function reset(){
+    active='';samples=[];records.clear()
+    studioPixels=12000;gpuPixels=650000
+    save();describe();request()
+  }
+  $('#resetCalibration').onclick=reset
+  toggle.onchange=()=>{active='';samples=[];save();describe();request()}
+  describe()
+  function key(s,profile){
+    return [s.kind,s.variant,s.photoGL||'base',!!s.hdrId,s.pedestal!=='None',s.traced,
+      Math.floor(Math.log2(Math.max(1,s.magnification||1))/3),profile].join('/')
+  }
+  function seed(s,profile,initial){
+    if(!toggle.checked)return initial
+    const id=key(s,profile)
+    if(active===id)return initial
+    active=id;samples=[];describe()
+    const learned=records.get(id)
+    if(!learned)return initial
+    return Math.min(profile==='Direct'?1650000:200000,learned.pixels)
+  }
+  function measure(s,profile,previous,pixels,elapsed,gpuMs,fps=60){
+    if(!toggle.checked||key(s,profile)!==active)return null
+    if(!Number.isFinite(elapsed)||elapsed<=0||elapsed>500||document.hidden)return previous
+    const timed=Number.isFinite(gpuMs)&&gpuMs>.05&&gpuMs<500
+    // Wall time includes strip fences and bitmap delivery. Preserve part
+    // of this overhead even on drivers with reliable timer queries.
+    const cost=timed?Math.max(gpuMs,.7*elapsed+.3*gpuMs):elapsed
+    samples.push(cost*previous/Math.max(1,pixels))
+    if(samples.length<5)return previous
+    const median=samples.sort((a,b)=>a-b)[2]
+    samples=[]
+    const next=calibratedPixels(previous,median,profile,fps)
+    records.delete(active)
+    records.set(active,{time:Date.now(),pixels:next,ms:median,timer:timed?'GPU timing':'Frame timing'})
+    if(records.size>48)records.delete(records.keys().next().value)
+    clearTimeout(persist);persist=setTimeout(save,750)
+    describe()
+    return next
+  }
+  return {seed,measure,get enabled(){return toggle.checked}}
+}
+
+function calibratedPixels(previous,cost,profile,fps){
+  const limit=profile==='Quality'?650000:profile==='Battery saver'?160000:profile==='Direct'?1650000:350000
+  const period=1000/fps
+  const target=profile==='Quality'?Math.max(42,period*2):profile==='Battery saver'?24:
+    profile==='Performance'?Math.max(12,period*1.25):profile==='Direct'?22:Math.min(42,period*1.65)
+  // Avoid oscillation between adjacent half-octave grids.
+  const ratio=target/Math.max(1,cost)
+  if(ratio>.78&&ratio<1.34)return Math.min(limit,previous)
+  return Math.round(Math.min(limit,Math.max(4096,previous*Math.max(.65,Math.min(1.48,ratio)))))
 }

@@ -279,3 +279,11 @@ progress{display:block;width:100%;height:5px;accent-color:var(--mint);margin:6px
 #photograph{max-width:76%}
 #testView{width:100%;border-radius:8px}
 #scores,#testStatus{white-space:pre-line;overflow-wrap:anywhere}
+#cameraKeys{display:grid;gap:5px;max-height:185px;overflow:auto;margin:8px 0}
+#cameraKeys button,.pathActions button{background:#ffffff0a;border:1px solid var(--line);border-radius:7px;font-size:12px;min-height:32px;padding:5px 9px}
+#cameraKeys button:first-child{flex:1;color:var(--mint);justify-content:flex-start}
+#cameraKeys button:hover,.pathActions button:hover{background:#75efce22}
+.pathActions{gap:6px}
+.pathActions button{flex:1}
+#cameraPath input[type=range]{width:100%;margin:8px 0 12px;accent-color:var(--mint)}
+#cameraPath button:disabled{opacity:.45;cursor:default}

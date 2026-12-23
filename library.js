@@ -23,7 +23,7 @@ function createLibrary(){
     for(const root of document.querySelectorAll(roots[type])){
       for(const el of root.querySelectorAll('input,select')){
         const key=el.id||el.getAttribute('aria-label')
-        if(key&&key!=='workers'&&el.type!=='file'&&key!=='spin'&&key!=='variant')controls.set(key,el)
+        if(key&&key!=='workers'&&key!=='calibrate'&&el.type!=='file'&&key!=='spin'&&key!=='variant')controls.set(key,el)
       }
     }
     return controls
@@ -33,7 +33,7 @@ function createLibrary(){
     for(const [key,el] of inputs(type))values[key]=el.type==='checkbox'?el.checked:el.value
     const record={version:1,type,values}
     if(type!=='Lighting')Object.assign(record,{theme,material,properties:editor.snapshot().properties.slice()})
-    if(type==='Scenes')Object.assign(record,{kind,variant,studio,yaw,pitch,distance,zoom,center:center.slice(),region:lab.region})
+    if(type==='Scenes')Object.assign(record,{kind,variant,studio,yaw,pitch,distance,zoom,center:center.slice(),region:lab.region,cameraKeys:cameraPath.snapshot()})
     return record
   }
   async function restore(rec){
@@ -43,6 +43,7 @@ function createLibrary(){
     if(full&&(!Number.isInteger(rec.kind)||!shapes[rec.kind]||!Number.isInteger(rec.variant)||!shapes[rec.kind].variants[rec.variant]||
       !Array.isArray(rec.center)||rec.center.length!==3||![...rec.center,rec.yaw,rec.pitch,rec.distance,rec.zoom].every(Number.isFinite)||
       rec.distance<=0||rec.distance>20||rec.zoom<1||rec.zoom>maxZoom||Math.abs(rec.pitch)>Math.PI/2||typeof rec.studio!=='boolean'))throw Error('Invalid camera or shape')
+    if(full)validateCameraPath(rec.cameraKeys??[])
     if(full&&rec.region&&(!Array.isArray(rec.region)||rec.region.length!==4||rec.region.some(x=>!Number.isFinite(x)||x<0||x>1)||
       rec.region[0]+rec.region[2]>1.000001||rec.region[1]+rec.region[3]>1.000001))throw Error('Invalid region')
     if(type!=='Lighting'&&(!Object.hasOwn(materials,rec.material)||!Number.isInteger(rec.theme)||!themes[rec.theme]||
@@ -58,6 +59,8 @@ function createLibrary(){
     // Older snapshots predate photographic controls. Restore their
     // original defaults instead of leaking settings from the current set.
     if(type!=='Materials'&&!Object.hasOwn(values,'placement'))photo.resetLights()
+    if(type!=='Lighting'&&!Object.hasOwn(values,'diffusion'))$('#diffusion').selectedIndex=0
+    if(type!=='Materials'&&!Object.hasOwn(values,'reflectionMode'))$('#reflectionMode').selectedIndex=0
     if(full&&!Object.hasOwn(values,'blades')){
       photo.resetCamera()
       $('#transport').selectedIndex=0
@@ -84,9 +87,10 @@ function createLibrary(){
       setMaterial(rec.material);setTheme(rec.theme)
       if(previousLook)Object.assign(previousLook,{material,theme})
     }
+    if(full)cameraPath.restore(rec.cameraKeys??[])
     previousTwist=+twist.value
     showBackground();editor.updateSet();editor.showSettings();lab.show()
-    photo.sync()
+    editor.syncOptics();photo.sync()
     $('#mapMessage').textContent=$('#map').value?'HDR lighting active':''
     if(type==='Lighting')setStudio(true)
     dialog.close();request()

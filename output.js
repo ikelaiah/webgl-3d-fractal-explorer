@@ -11,6 +11,8 @@ function studioFrameKey(s){
 function createOutput(){
   const status=$('#renderStatus'),panel=$('#exportPanel'),resolution=$('#resolution')
   const orientation=$('#orientation'),format=$('#format'),batch=$('#batchList')
+  const movie=()=>format.value.startsWith('Camera ')
+  const rate=()=>+$('#movieFPS').value
   const transparent=$('#transparent'),button=$('#exportStart'),details=$('#exportStatus')
   const count=slider('Samples per pixel',1,1024,1,'',$('#exportRanges'))
   const checks=Object.entries(materials).map(([id,m])=>{
@@ -76,6 +78,7 @@ function createOutput(){
   }
   function cancel(){
     if(!active)return
+    active.encoder?.close?.()
     processor.cancel()
     clearTimeout(active.deadline)
     if(!active.exporting&&active.s?.fullDetail){
@@ -139,8 +142,8 @@ function createOutput(){
     $('#exportText').textContent='Finishing file…'
     $('#exportProgress').value=1
     const bundle=state.files.length>0
-    const blob=bundle?await formats.zip(state.files):hdr?new Blob(state.chunks,{type:'image/vnd.radiance'}):state.encoder.blob()
-    const ext=bundle?'.zip':hdr?'.hdr':state.mode==='Turntable APNG'?'-turntable.png':'.png'
+    const blob=bundle?await formats.zip(state.files):hdr?new Blob(state.chunks,{type:'image/vnd.radiance'}):await state.encoder.blob()
+    const ext=mode==='Camera WebM'?'.webm':mode==='Camera APNG'?'-camera.png':bundle?'.zip':hdr?'.hdr':state.mode==='Turntable APNG'?'-turntable.png':'.png'
     if(live(state)){download(blob,state.name+ext);cancel();panel.close()}
   }
   function finished(state){
@@ -298,6 +301,11 @@ function createOutput(){
     setDeadline(state)
     if(state.exporting){
       if(state.mode==='Radiance HDR')state.chunks=[formats.hdrHeader(s.w,s.h)]
+      else if(!state.encoder&&state.mode==='Camera WebM'){
+        state.encoder=movieEncoder(s.w,s.h,rate(),!!$('#movieQuality').selectedIndex)
+        await state.encoder.ready
+        if(!live(state))return
+      }else if(!state.encoder&&state.mode==='Camera APNG')state.encoder=formats.png(s.w,s.h,8,state.list.length,rate())
       else if(!state.encoder)state.encoder=formats.png(s.w,s.h,state.mode==='PNG 16-bit'?16:8,state.mode==='Turntable APNG'?state.list.length:1,+$('#fps').value)
     }
     state.backend=await lab.hardware.choose(s)
@@ -312,8 +320,16 @@ function createOutput(){
   function startItem(state){runItem(state).catch(e=>fail(state,e))}
   function sequence(scene,mode){
     const option=(label,changes)=>({...scene,label,...changes})
-    if(mode==='Material batch')return checks.filter(c=>c.checked).map(c=>option(c.value,{material:c.value,photoGL:scene.photoGL||extendedFinish(c.value),properties:c.value===scene.material?scene.properties:surfaceDefaults[c.value]}))
+    if(mode==='Material batch')return checks.filter(c=>c.checked).map(c=>{
+      const properties=c.value===scene.material?scene.properties:surfaceDefaults[c.value]
+      return option(c.value,{material:c.value,properties,photoGL:studioProgram(scene,c.value,properties)})
+    })
     if(mode==='Render passes')return ['Beauty','Depth','Normal','Shadow','Reflection'].map(name=>option(name,{layer:name==='Beauty'?'':name}))
+    if(mode.startsWith('Camera ')){
+      if(cameraPath.length<2)return []
+      const n=cameraPath.seconds*rate()
+      return Array.from({length:n},(_,i)=>cameraFrame(scene,cameraPath.pose(i/(n-1))))
+    }
     if(mode!=='Turntable APNG')return [scene]
     const n=+$('#frames').value
     return Array.from({length:n},(_,i)=>{
@@ -358,25 +374,32 @@ function createOutput(){
       ;[w,h]=orientation.selectedIndex===0?[long,short]:[short,long]
       s.scale*=Math.max(1,ratio*h/w)
     }
-    const transparentPNG=transparent.checked&&format.value!=='Radiance HDR'
+    if(format.value==='Camera WebM'){
+      w+=w%2;h+=h%2
+    }
+    const transparentPNG=transparent.checked&&format.value!=='Radiance HDR'&&format.value!=='Camera WebM'
     return {...s,w,h,refW:w,refH:h,transparent:transparentPNG,samples:+count.value}
   }
   function describe(){
     orientation.parentElement.hidden=!+resolution.value
     const anim=format.value==='Turntable APNG'
     $('#turntable').hidden=!anim
+    $('#movieOptions').hidden=!movie()
+    $('#movieQuality').parentElement.hidden=format.value!=='Camera WebM'
     batch.hidden=format.value!=='Material batch'
-    transparent.parentElement.hidden=format.value==='Radiance HDR'
-    const s=exportScene(),n=sequence(s,format.value).length
-    const large=(anim||!batch.hidden)&&n*s.w*s.h>85000000
+    transparent.parentElement.hidden=format.value==='Radiance HDR'||format.value==='Camera WebM'
+    const s=exportScene(),n=movie()?(cameraPath.length>=2?cameraPath.seconds*rate():0):sequence(s,format.value).length
+    const large=(anim||format.value==='Camera APNG'||!batch.hidden)&&n*s.w*s.h>85000000
     button.disabled=!n
     $('#exportInfo').textContent=s.w+' × '+s.h+' · '+n+' image'+(n===1?'':'s')+' · '+(n*s.w*s.h*s.samples/1e6).toFixed(1)+'M camera rays maximum. '+
-      (large?'Large in-memory export. Fewer frames or smaller dimensions reduce memory use.':!n?'Select finishes below.':s.transparent?'Sculpture only.':anim?'One full orbit, looping PNG.':s.samples===1&&s.dof?'Select two or more samples for lens blur.':'')
+      (movie()?(!n?'Add two views under Camera → Camera path. ':cameraPath.seconds+' s at '+rate()+' fps. '):'')+
+      (large?'Large in-memory export. Fewer frames or smaller dimensions reduce memory use.':!n?(movie()?'':'Select finishes below.'):s.transparent?'Sculpture only.':anim?'One full orbit, looping PNG.':s.samples===1&&s.dof?'Select two or more samples for lens blur.':'')
     button.textContent='Save '+format.value
   }
   count.oninput=()=>{count.sync();describe()}
-  for(const el of [orientation,resolution,transparent,$('#frames')])el.onchange=describe
+  for(const el of [orientation,resolution,transparent,$('#frames'),$('#movieFPS')])el.onchange=describe
   format.onchange=()=>{
+    if(movie()&&!+resolution.value)resolution.value='1280'
     if(format.value==='Turntable APNG'){resolution.value='640';count.value=1;count.sync()}
     describe()
   }
@@ -390,10 +413,11 @@ function createOutput(){
   }
   function open(){
     clearTimeout(refineTimer)
+    cameraPath.stop()
     editor.arm(false)
     if(autoZoom)setAuto(false)
     if(spin.checked){spin.checked=false;request()}
-    for(const option of format.options)option.disabled=!studio&&['PNG 16-bit','Radiance HDR','Render passes'].includes(option.value)
+    for(const option of format.options)option.disabled=!studio&&['PNG 16-bit','Radiance HDR','Render passes','Camera APNG','Camera WebM'].includes(option.value)
     if(format.selectedOptions[0].disabled)format.selectedIndex=0
     count.value=studio&&format.value!=='Turntable APNG'?scene().samples:1
     if(!checks.some(c=>c.checked))checks.find(c=>c.value===material).checked=true

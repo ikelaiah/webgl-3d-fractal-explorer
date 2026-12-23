@@ -19,6 +19,13 @@ function extendedFinish(id){
   return ['nero','quartz','opal','brass','sandstone','anodised','oxide','glaze'].includes(id)
 }
 
+function studioProgram(s,id,props){
+  if(props[3]>.01)return 'glass'
+  return !!(s.agx||s.cards||s.contactY!=null||s.aoRadius!==1||s.floorRough||s.hdrId||s.reflectPower!==1||
+    s.transport==='Physical'||extendedFinish(id)||s.diffusion||s.traced||
+    s.pedestal!=='None'||s.floorMaterial!=='Seamless')
+}
+
 function emitterCard(type,src,width,height,angle,cone,falloff){
   const norm=v=>v.map(x=>x/(Math.hypot(...v)||1))
   const axis=Math.hypot(...src)?norm(src):[0,1,0]
@@ -193,6 +200,7 @@ function createPhotography(){
     applyPreset(rig);$('#resetCamera').click()
     for(const key of ['Strength','Anisotropy','Thin film'])write($('input[aria-label="'+key+'"]'),0)
     setTheme(neutral);setMaterial(id);editor.restoreFinish(id,surfaceDefaults[id])
+    $('#diffusion').selectedIndex=0;editor.syncOptics()
     previousLook=null
     $('#environment').value=room
     write($('input[aria-label="Focal length"]'),mm)
@@ -234,9 +242,9 @@ function createPhotography(){
     }
     Object.assign(s,{transport:transport.value,aoRadius:ao.value/100,floorRough:rough.value/100,
       blades:+blades.value||0,agx:agx.checked,grain:grain.value/100,fringe:fringe.value/100})
-    if(physical.checked)s.exposure+=Math.log2(iso.value/100*125/shutter.value*(2.8/s.aperture)**2)
-    s.photoGL=!!(s.agx||s.cards||s.contactY!=null||s.aoRadius!==1||s.floorRough||s.hdrId||s.reflectPower!==1||
-      s.transport==='Physical'||extendedFinish(material))
+    s.metered=physical.checked
+    if(s.metered)s.exposure+=Math.log2(iso.value/100*125/shutter.value*(2.8/s.aperture)**2)
+    s.photoGL=studioProgram(s,material,s.properties)
   }
   function clearOverlay(){
     if(overlay.width>1){

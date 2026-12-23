@@ -350,13 +350,41 @@ const studioShader=`precision highp float;
   // @photo
   uniform vec4 cardU[3],cardV[3],cardAxis[3];
   uniform vec4 optics;
+  uniform vec4 receiver,medium;
+  uniform bool traceGloss;
+  vec3 receiverNormal;
+  // Spherical-cap sampling of visible GGX normals, as in studio.js.
+  vec3 visibleHalf(vec3 n,vec3 d,vec3 u,vec3 v,float alpha,float phi,float x){
+    vec3 view=normalize(vec3(-alpha*dot(d,u),-alpha*dot(d,v),max(.0001,-dot(d,n))));
+    float z=1.-x*(1.+view.z);
+    vec2 xy=alpha*(view.xy+sqrt(max(0.,1.-z*z))*vec2(cos(phi),sin(phi)));
+    return normalize(n*(view.z+z)+u*xy.x+v*xy.y);
+  }
+  // Nearest valid intersection with a cylindrical support, clipped to
+  // the interval between the floor and the cap.
+  float support(vec3 o,vec3 d,float limit){
+    if(receiver.y==0.)return limit;
+    float cap=floorY+receiver.w,r=receiver.z;
+    if(d.y<0.&&o.y>cap){
+      float t=(cap-o.y)/d.y;
+      if(t<limit&&length(o.xz+t*d.xz)<=r)limit=t;
+    }
+    float a=dot(d.xz,d.xz),b=dot(d.xz,o.xz);
+    float disc=b*b-a*(dot(o.xz,o.xz)-r*r);
+    if(disc>0.&&a>.000001){
+      float t=(-b-sqrt(disc))/a;
+      float y=o.y+t*d.y;
+      if(t>.00001&&t<limit&&y>=floorY&&y<=cap)limit=t;
+    }
+    return limit;
+  }
   ${agxGL()}
   uniform bool hasCards,grounded,multi,physicalGI;
   uniform highp sampler2D panorama,cumulative,diffuseMap;
   uniform vec4 hdrInfo;
   uniform vec3 hdrSettings;
   uniform bool showMap;
-  vec3 giAlbedo,giEnvironment;
+  vec3 giAlbedo,giEnvironment,glossWeight,glossEnvironment;
   vec3 turn(vec3 d,bool inverseTurn){
     float a=rotation,b=hdrSettings.x;
     mat3 rot=mat3(cos(a),0.,-sin(a),0.,1.,0.,sin(a),0.,cos(a));
@@ -457,10 +485,35 @@ const studioShader=`precision highp float;
     vec3 y=filmic?x*(2.51*x+.03)/(x*(2.43*x+.59)+.14):x;
     return (pow(y,vec3(1./2.2))-.5)*contrast+.5;
   }
+  // @photo
+  float noise3(vec3 p);
+  vec3 receiverColor(float type,vec3 p){
+    if(type==1.){
+      float warp=1.5*noise3(p*2.)+.43*noise3(p*6.)+.14*noise3(p*22.)+.042*noise3(p*78.);
+      float vein=abs(sin(dot(p,vec3(4.,2.8,1.6))+warp*6.));
+      return vec3(.69,.66,.61)*(1.-.34*exp(-18.*vein)-.15*exp(-4.*vein));
+    }
+    if(type==2.)return vec3(.25,.245,.23)*(.76+.3*noise3(p*18.)+.18*noise3(p*128.));
+    if(type==3.)return vec3(.017,.018,.023);
+    if(type==4.)return vec3(.085,.097,.11);
+    if(type==5.)return vec3(.57,.33,.1);
+    return decode(skyBottom);
+  }
+  float polish(float type){
+    return type==4.?.96:type==3.?.58:type==5.?.48:0.;
+  }
+  // @endPhoto
   vec3 backdrop(vec3 p,vec3 rd,out float reflectivity){
     float radius=length(p.xz);
     vec3 value=sky(rd);
     float ground=1.-smoothstep(3.,8.,radius);
+    // @photo
+    bool stand=p.y>floorY+.00001&&receiver.y>0.;
+    float type=stand?receiver.y:receiver.x;
+    bool side=stand&&p.y<floorY+receiver.w-.0001;
+    receiverNormal=side?normalize(vec3(p.x,0.,p.z)):vec3(0.,1.,0.);
+    if(stand)ground=1.;
+    // @endPhoto
     if(ground>0.){
       vec3 diffuse=vec3(0.);
       for(int i=0;i<3;i++){
@@ -474,7 +527,11 @@ const studioShader=`precision highp float;
         float r2=max(.04,dot(delta,delta)),r=sqrt(r2);
         vec3 L=delta/r;
         // @photo
-        diffuse+=lightColors[i]*flux*max(0.,L.y)*visibility(p+vec3(0,.0012,0),L,r,.0006)/r2;
+        vec3 start=p+.0012*receiverNormal;
+        float nl=max(0.,dot(receiverNormal,L));
+        float vis=nl>0.&&support(start,L,r)>=r?visibility(start,L,r,.0006):0.;
+        vec3 filterLight=vec3(vis)+surfaceA.w*(1.-vis)*.21*tint;
+        diffuse+=lightColors[i]*flux*nl*filterLight/r2;
         // @classic
         diffuse+=lightColors[i]*sources[i].w*max(0.,L.y)*visibility(p+vec3(0,.0012,0),L,r,.0006)/r2;
         // @endPhoto
@@ -485,10 +542,16 @@ const studioShader=`precision highp float;
         float gap=max(0.,field(p));
         shadow=(1.-.66*exp(-gap*19.))*(1.-.18*exp(-gap*3.));
       }
-      // @endPhoto
+      if(receiver.y>0.&&!stand)shadow*=1.-.54*exp(-max(0.,radius-receiver.z)*13.);
+      value=mix(value,receiverColor(type,p)*(.17+.56*ambientRGB*envPower+.395*diffuse)*shadow,ground);
+      // @classic
       value=mix(value,decode(skyBottom)*(.17+.56*ambientRGB*envPower+.395*diffuse)*shadow,ground);
+      // @endPhoto
     }
     reflectivity=ground*reflection;
+    // @photo
+    reflectivity+=ground*polish(type)*(1.-reflection);
+    // @endPhoto
     return value;
   }
   float hash(float b){return fract(sin(b)*43758.5453);}
@@ -513,6 +576,58 @@ const studioShader=`precision highp float;
     }else if(material==MAT_GOLD||material==MAT_ALUMINIUM||material==MAT_TITANIUM)value=(.24*sin(897.*p.y+7.*sin(5.*p.x+p.z))+.19*grain)/(1.+110.*e);
     return value;
   }
+  // @glass
+  // Signed distances permit a second dielectric boundary. Escape-time
+  // fields without an interior use a thin shell and the entrance normal.
+  vec3 glassLight(vec3 p,vec3 n,vec3 d,float e,float index,float rough){
+    vec3 inside=refract(d,n,1./index);
+    if(dot(inside,inside)<.001)inside=reflect(d,n);
+    if(multi&&rough>.08){
+      float phi=6.2831853*rand();
+      vec3 u=normalize(cross(inside,abs(inside.y)<.95?vec3(0,1,0):vec3(0,0,1)));
+      inside=normalize(inside+(u*cos(phi)+cross(inside,u)*sin(phi))*sqrt(rand())*rough*rough);
+    }
+    vec3 q=p+inside*(5.*e),exitNormal=vec3(0.);
+    float path=.17;
+    if(medium.w==0.){
+      float dist=field(q);
+      if(dist<0.){
+        path=5.*e;
+        for(int j=0;j<40;j++){
+          float stride=max(e,-dist);
+          q+=inside*stride;path+=stride;
+          dist=field(q);
+          if(dist>=-e||path>7.)break;
+        }
+        vec3 grad=vec3(0.);
+        for(int j=0;j<4;j++){
+          vec3 offset=j==0?vec3(1,-1,-1):j==1?vec3(-1,-1,1):j==2?vec3(-1,1,-1):vec3(1,1,1);
+          grad+=offset*field(q+offset*e);
+        }
+        if(length(grad)>.000001)exitNormal=-normalize(grad);
+      }
+    }
+    vec3 colorThrough=vec3(0.);
+    for(int c=0;c<3;c++){
+      float eta=max(1.,index+medium.x*(float(c)-1.)*.075);
+      vec3 ray=normalize(inside+refract(d,n,1./eta)-refract(d,n,1./index));
+      if(dot(exitNormal,exitNormal)>.5){
+        vec3 outgoing=refract(ray,exitNormal,eta);
+        ray=dot(outgoing,outgoing)<.001?reflect(ray,exitNormal):outgoing;
+      }
+      vec3 lightThrough=.68*sky(ray)+.53*room(ray,rough)*optics.y;
+      float floorHit=ray.y<-.00001?(floorY-q.y)/ray.y:1e10;
+      float hit=support(q,ray,floorHit);
+      if(hit>0.&&hit<10.){
+        vec3 location=q+ray*hit;
+        vec3 pigment=receiverColor(hit<floorHit?receiver.y:receiver.x,location);
+        lightThrough=mix(lightThrough,pigment*(ambientRGB*envPower+.28),.72*(1.-smoothstep(3.,8.,length(location.xz))));
+      }
+      colorThrough[c]=lightThrough[c];
+    }
+    return colorThrough*exp(-medium.y*path*(1.06-tint));
+  }
+  // @endPhoto
   vec3 pbr(vec3 p,vec3 n,vec3 d,float e,float nv,float ao,vec3 base){
     float grain=surfaceB.y*grainAt(p,e);
     float r=clamp(surfaceA.x+grain*.23,.035,1.);
@@ -549,6 +664,20 @@ const studioShader=`precision highp float;
     vec3 spec=room(reflected,r);
     vec3 result=vec3(0.);
     float thickness=0.;
+    // @photo
+    vec3 diffusion=vec3(0.);
+    if(medium.z>0.&&scattering>0.){
+      // Integrate occupied distance at three scales. Each wavelength
+      // attenuates according to its pigment-dependent mean free path.
+      float optical=0.;
+      for(int k=1;k<=3;k++){
+        float stepIn=medium.z*float(k)*.5;
+        float sd=field(p-n*stepIn);
+        optical+=clamp(.5-sd/stepIn,0.,1.)*stepIn*.333333;
+      }
+      diffusion=scattering*exp(-max(.002,optical)/(medium.z*(.18+.82*albedo)));
+    }else
+    // @endPhoto
     if(scattering>0.)thickness=clamp(-field(p-.08*n),0.,.08)*3.;
     for(int i=0;i<3;i++){
       // @photo
@@ -564,8 +693,17 @@ const studioShader=`precision highp float;
       float nl=dot(n,L);
       float diffuse=max(0.,(nl+.42*scattering)/(1.+.42*scattering));
       float vis=diffuse>0.?visibility(p+2.*e*n,L,range,e):0.;
+      // @photo
+      if(receiver.y>0.&&support(p+2.*e*n,L,range)<range)vis=0.;
+      // @endPhoto
       float wrap=scattering*exp(-thickness*4.)*(.16+.84*max(0.,-nl))*.48;
       vec3 term=weight*(diffuse*vis+wrap)/3.14159*albedo*(1.-f0);
+      // @photo
+      if(medium.z>0.&&scattering>0.){
+        vec3 scatter=diffusion*(.2+.8*max(0.,-nl));
+        term=weight*albedo*(1.-f0)*((1.-.5*scattering)*diffuse*vis+scatter)*.318309886;
+      }
+      // @endPhoto
       if(nl>0.&&vis>0.){
         vec3 H=normalize(L-d);
         float nh=clamp(dot(n,H),0.,1.),vh=clamp(dot(L,H),0.,1.);
@@ -598,8 +736,9 @@ const studioShader=`precision highp float;
     if(hdrInfo.x>0.&&weight>0.)irradiance=diffuseHDR(p,n,e);
     spec*=optics.y;
     float glaze=physicalGI?1.-coat*(.04+.96*edge):1.;
-    giEnvironment=glaze*weight*albedo*(1.-fresnel)*irradiance+
-      spec*(glaze*fresnel*(1.-.48*r)+coat*(.04+.96*edge))*(.2+.8*ao);
+    glossWeight=(glaze*fresnel*(1.-.48*r)+coat*(.04+.96*edge))*(.2+.8*ao);
+    glossEnvironment=spec*glossWeight;
+    giEnvironment=glaze*weight*albedo*(1.-fresnel)*irradiance+glossEnvironment;
     result=result*(.6+.4*ao)+giEnvironment+surfaceB.w*albedo;
     if(physicalGI&&material==MAT_SATIN)result+=.14*sqrt(albedo)*pow(1.-nv,2.);
     if(physicalGI&&material==MAT_VELVET)result+=(.1+sqrt(albedo))*pow(1.-nv,2.)*nv*.83;
@@ -610,7 +749,11 @@ const studioShader=`precision highp float;
     if(material==MAT_VELVET)result+=(.1+sqrt(albedo))*pow(1.-nv,3.)*.83;
     if(t>0.){
       vec3 rd=refract(d,n,1./ior);
-      result+=(.68*sky(rd)+.53*room(rd,r))*(1.-fresnel)*t*sqrt(albedo)*(.34+.66*ao);
+      vec3 transmitted=.68*sky(rd)+.53*room(rd,r);
+      // @glass
+      transmitted=glassLight(p,n,d,e,ior,r);
+      // @endPhoto
+      result+=transmitted*(1.-fresnel)*t*sqrt(albedo)*(.34+.66*ao);
     }
     return result;
   }
@@ -717,6 +860,9 @@ const studioShader=`precision highp float;
     // @endPhoto
     for(int bounce=0;bounce<14;bounce++){
       float floorT=rd.y<-.000001?(floorY-origin.y)/rd.y:1e10;
+      // @photo
+      floorT=support(origin,rd,floorT);
+      // @endPhoto
       float t=0.,end=min(floorT,8.);
       if(bound>0.){
         float b=dot(origin,rd),disc=b*b+bound*bound-dot(origin,origin);
@@ -741,31 +887,42 @@ const studioShader=`precision highp float;
         if(bounce==0)guide=vec4(n,t*dot(rd,forward));
         if(floorRay){result*=1.-weight.x;floorRay=false;}
         // @photo
-        if(physicalGI&&multi){
+        if((physicalGI||traceGloss)&&multi){
           // A secondary hit replaces the estimated environment at its
           // parent. Retain that estimate on misses and terminated paths.
           result-=pendingEnvironment;
-          pendingEnvironment=weight*giEnvironment;
+          pendingEnvironment=weight*(physicalGI?giEnvironment:glossEnvironment);
         }
         // @endPhoto
         result+=weight*surface;
         if(bounce>=bounces)break;
         // @photo
+        if(traceGloss&&!physicalGI&&multi){
+          float a=6.2831853*rand(),x=rand(),r=surfaceA.x;
+          vec3 tangent=normalize(cross(n,abs(n.y)<.95?vec3(0,1,0):vec3(0,0,1)));
+          vec3 h=visibleHalf(n,rd,tangent,cross(n,tangent),max(.001,r*r),a,x);
+          rd=reflect(rd,h);
+          weight*=glossWeight;
+          if(dot(rd,n)<=0.||max(weight.x,max(weight.y,weight.z))<.002)break;
+          origin=p+5.*e*n;
+          continue;
+        }
         if(physicalGI&&multi){
           vec3 u=normalize(cross(n,abs(n.y)<.95?vec3(0,1,0):vec3(0,0,1))),v=cross(n,u);
-          float chance=clamp(.16+.7*surfaceA.y+.1*surfaceB.z,.1,.92);
+          float chance=clamp(.16+.7*surfaceA.y+.1*surfaceB.z+(traceGloss?.24:0.),.1,.92);
           float phi=6.2831853*rand(),x=rand(),a2=max(.00004,pow(surfaceA.x,4.));
           bool glossy=rand()<chance;
           float z=glossy?sqrt((1.-x)/(1.+(a2-1.)*x)):sqrt(1.-x);
           vec3 l=n*z+sqrt(max(0.,1.-z*z))*(u*cos(phi)+v*sin(phi));
-          if(glossy)l=reflect(rd,l);
+          if(glossy)l=reflect(rd,traceGloss?visibleHalf(n,rd,u,v,sqrt(a2),phi,x):l);
           float nl=dot(n,l);
           if(nl<=0.)break;
           vec3 H=normalize(l-rd);
           float nh=max(0.,dot(n,H)),vh=max(.0001,dot(l,H));
           float den=1.+(a2-1.)*nh*nh,D=a2/(3.14159265*den*den);
-          float pdf=(1.-chance)*nl*.318309886+chance*D*nh/(4.*vh);
           float k=pow(1.+surfaceA.x,2.)/8.,nv=max(.001,-dot(n,rd));
+          float specPDF=traceGloss?D/(2.*(nv+sqrt(a2+(1.-a2)*nv*nv))):D*nh/(4.*vh);
+          float pdf=(1.-chance)*nl*.318309886+chance*specPDF;
           float G=nl/(4.*(nv*(1.-k)+k)*(nl*(1.-k)+k));
           float f=(surfaceB.x-1.)/(surfaceB.x+1.);
           vec3 F=mix(mix(vec3(2.*f*f),giAlbedo,surfaceA.y)*surfaceA.z,vec3(1.),pow(max(0.,1.-vh),5.));
@@ -796,25 +953,45 @@ const studioShader=`precision highp float;
         guide.w=-min(floorT,12.)*dot(rd,forward);
         if(cutout){alpha=0.;break;}
       }
+      // @photo
+      if(floorRay&&receiver.x==4.&&floorT>10.){
+        result=mix(result,room(rd,optics.z)*optics.y,weight.x);
+        break;
+      }
+      // @endPhoto
       if(bounce>0&&floorT>10.)break;
       origin+=floorT*rd;
+      // @photo
+      if(receiver.y==0.||floorT>1e8)origin.y=floorY;
+      // @classic
       origin.y=floorY;
+      // @endPhoto
       float reflectivity=0.;
       vec3 bg=backdrop(origin,rd,reflectivity);
       // @photo
-      if(bounce>0&&physicalGI&&multi)result-=pendingEnvironment;
+      if(bounce==0)guide.xyz=receiverNormal;
+      if(floorRay){
+        // A reflected pedestal can hit the surrounding floor and vice versa.
+        result=mix(result,bg,weight.x);
+        break;
+      }
+      if(bounce>0&&(physicalGI||traceGloss)&&multi)result-=pendingEnvironment;
       // @endPhoto
       if(bounce>0){result+=weight*bg;break;}
       result=bg;
       if(reflectivity<=0.)break;
       weight=vec3(reflectivity);
       floorRay=true;
-      rd.y=-rd.y;
       // @photo
+      rd=reflect(rd,receiverNormal);
+      origin+=.001*receiverNormal;
       if(multi&&optics.z>0.){
         float a=rand()*6.2831853;
-        rd=normalize(rd+vec3(cos(a),0.,sin(a))*sqrt(rand())*optics.z*optics.z);
+        vec3 v=abs(receiverNormal.y)>.9?vec3(1,0,0):vec3(0,1,0);
+        rd=normalize(rd+(v*cos(a)+cross(v,receiverNormal)*sin(a))*sqrt(rand())*optics.z*optics.z);
       }
+      // @classic
+      rd.y=-rd.y;
       // @endPhoto
     }
     color=vec4(linearPass?clamp(result,0.,64.):develop(result,pixel/frame.xy-.5),alpha);
@@ -827,7 +1004,8 @@ function shapeShader(kind,studio,variant=0,topDown=true,photo=false){
   let include=true,parent=true
   for(const line of studioShader.split('\n')){
     const tag=line.trim()
-    if(tag==='// @photo'){parent=include;include=parent&&studio&&photo}
+    if(tag==='// @glass'){parent=include;include=parent&&studio&&photo==='glass'}
+    else if(tag==='// @photo'){parent=include;include=parent&&studio&&photo}
     else if(tag==='// @classic')include=studio&&!photo
     else if(tag==='// @endPhoto')include=parent
     else if(tag.startsWith('// @shapes '))include=tag.split(' ').slice(2).includes(String(kind))
@@ -892,25 +1070,44 @@ function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) 
   if(!context)return
   const {gl}=context
   let program,activeKey,photoSettings
+  const parallel=context.background&&gl.getExtension('KHR_parallel_shader_compile')
+  const timing=!source&&!context.software&&gl.getExtension('EXT_disjoint_timer_query_webgl2')
+  const queries=[]
+  let ready
   const uniforms=new Map()
   const programs=source?null:shaderCache(3,p=>gl.deleteProgram(p))
   function compile(fragment){
     program=gl.createProgram()
+    const stages=[]
     function shader(type,source){
       const sh=gl.createShader(type)
       gl.shaderSource(sh,'#version 300 es\n'+source)
       gl.compileShader(sh)
-      if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh))
       gl.attachShader(program,sh)
-      gl.deleteShader(sh)
+      stages.push(sh)
     }
     shader(gl.VERTEX_SHADER,`void main(){
       gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
     }`)
     shader(gl.FRAGMENT_SHADER,fragment)
     gl.linkProgram(program)
-    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
-    gl.useProgram(program)
+    // Submit both stages and the link before reading any status. Where
+    // supported, yield to the worker loop while the driver compiles.
+    function finish(){
+      const ok=gl.getProgramParameter(program,gl.LINK_STATUS)
+      const log=ok?'':stages.map(sh=>gl.getShaderInfoLog(sh)).join(' ')+gl.getProgramInfoLog(program)
+      for(const sh of stages){gl.detachShader(program,sh);gl.deleteShader(sh)}
+      if(!ok){gl.deleteProgram(program);throw Error(log||'Shader link failed')}
+      gl.useProgram(program)
+    }
+    if(parallel)ready=(async()=>{
+      while(!gl.getProgramParameter(program,parallel.COMPLETION_STATUS_KHR)){
+        if(gl.isContextLost())throw Error('WebGL context lost during compilation')
+        await new Promise(resolve=>setTimeout(resolve,4))
+      }
+      finish()
+    })()
+    else finish()
   }
   if(source)compile(source)
   const loc=k=>{
@@ -920,7 +1117,7 @@ function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) 
   const draw=(s,offscreen=false)=>{
     // Uniform locations are scoped to a linked program.
     if(!source){
-      const key=[s.kind,s.variant,s.studio,!!s.photoGL].join('/')
+      const key=[s.kind,s.variant,s.studio,s.photoGL||false].join('/')
       if(key!==activeKey){
         if(program)programs.park(activeKey,program)
         uniforms.clear()
@@ -937,8 +1134,22 @@ function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) 
     }
     configureShader(s,gl,loc)
     if(s.studio&&s.photoGL){photoSettings??=photoUniforms(gl);photoSettings(s,loc)}
+    let query
+    if(timing&&s.studio&&s.preview&&!offscreen){
+      const disjoint=gl.getParameter(timing.GPU_DISJOINT_EXT)
+      draw.gpuMs=null
+      while(queries.length&&(disjoint||gl.getQueryParameter(queries[0].q,gl.QUERY_RESULT_AVAILABLE))){
+        const {q,key}=queries.shift()
+        if(!disjoint&&key===activeKey)draw.gpuMs=gl.getQueryParameter(q,gl.QUERY_RESULT)/1e6
+        gl.deleteQuery(q)
+      }
+      if(queries.length<8)query=gl.createQuery()
+      if(query)gl.beginQuery(timing.TIME_ELAPSED_EXT,query)
+    }
     gl.drawArrays(gl.TRIANGLES,0,3)
+    if(query){gl.endQuery(timing.TIME_ELAPSED_EXT);queries.push({q:query,key:activeKey})}
   }
+  draw.ready=ready
   draw.device=context.device
   draw.software=context.software
   if(normalOnly){
@@ -1176,6 +1387,11 @@ function photoUniforms(gl){
     if(ambient)gl.uniform3fv(loc('ambientRGB'),ambient)
     gl.uniform1i(loc('showMap'),s.showHDR?1:0)
     gl.uniform1i(loc('hasCards'),s.cards?1:0)
+    const floors=['None','White stone','Concrete','Black lacquer','Mirror','Brass']
+    gl.uniform4fv(loc('receiver'),[Math.max(0,floors.indexOf(s.floorMaterial)),Math.max(0,floors.indexOf(s.pedestal)),
+      s.pedestalRadius??1.46,s.pedestalHeight??.22])
+    gl.uniform4fv(loc('medium'),[s.dispersion||0,s.absorption??.55,s.diffusion||0,s.preview?1:0])
+    gl.uniform1i(loc('traceGloss'),s.traced?1:0)
     gl.uniform1i(loc('grounded'),s.contactY!=null?1:0)
     gl.uniform1i(loc('multi'),s.linear&&s.samples>1?1:0)
     gl.uniform1i(loc('physicalGI'),s.transport==='Physical'?1:0)

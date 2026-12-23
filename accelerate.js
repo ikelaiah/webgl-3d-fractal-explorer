@@ -141,14 +141,14 @@ function hardwareScheduler(){
   }
   function supports(s){
     const mode=s.engineMode
-    return !(driverBlocked||!s.studio||!policy.allows(mode)||s.magnification>=800||s.distance<.005||s.pedestal!=='None'||s.floorMaterial!=='Seamless'||
-      s.photoGL&&mode==='WebGPU'||s.placement==='Wall mounted'||s.layer||s.imperfection||s.anisotropy||s.properties[3]>.01||s.fog||s.film)
+    return !(driverBlocked||!s.studio||!policy.allows(mode)||s.magnification>=800||s.distance<.005||
+      s.photoGL&&mode==='WebGPU'||s.placement==='Wall mounted'||s.layer||s.imperfection||s.anisotropy||(s.properties[3]>.01&&(s.caustics||s.photoGL!=='glass'))||s.fog||s.film)
   }
   async function choose(s){
     if(!supports(s))return null
     const mode=policy.windows?policy.resolve(s.engineMode):s.engineMode
     if(policy.windows){
-      if(!isolated||isolated.closed||isolated.mode!==mode||!!isolated.photo!==!!s.photoGL||isolated.kind!==s.kind||(mode!=='WebGPU'&&isolated.variant!==s.variant)){
+      if(!isolated||isolated.closed||isolated.mode!==mode||(isolated.photo||false)!==(s.photoGL||false)||isolated.kind!==s.kind||(mode!=='WebGPU'&&isolated.variant!==s.variant)){
         release(true)
         try{isolated=takeGraphics(mode,s.kind,s.variant,s.photoGL)}
         catch(e){gpuNotice(e.message+' · Using CPU');return null}

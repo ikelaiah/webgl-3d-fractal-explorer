@@ -34,7 +34,8 @@ function graphicsThread(){
           gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
           if(pixel[1]!==255||gl.getError())throw Error('WebGL device test failed')
           postMessage({stage:'shader compilation'})
-          device=createGPU(canvas,source,mode==='Normal',context)
+          device=createGPU(canvas,source,mode==='Normal',{...context,background:true})
+          if(device?.ready)await device.ready
           if(!device)throw Error('WebGL 2 unavailable')
         }
         postMessage({stage:'test render',device:device.device})
@@ -104,6 +105,15 @@ function graphicsThread(){
 
 // The same worker source works over HTTPS and in the standalone download.
 function graphicsSource(mode,kind,variant,photo=false){
+  // Reuse the serialized worker even when an idle driver context has
+  // been evicted. Cache source only, never a live or failed WebGL device.
+  const key=graphicsKey(mode,kind,variant,photo)
+  const cache=graphicsSource.cache??=new Map()
+  if(cache.has(key)){
+    const hit=cache.get(key)
+    cache.delete(key);cache.set(key,hit)
+    return hit
+  }
   const data={mode,materials,surfaceDefaults,studios}
   const functions=[marchRadius,appearance,mandelboxSettings,gasketSpheres,configureShader,graphicsThread]
   if(mode!=='Normal')functions.push(develop,developSteps)
@@ -115,8 +125,11 @@ function graphicsSource(mode,kind,variant,photo=false){
     functions.push(webGLContext,createGPU)
     if(mode!=='Normal')functions.push(previewTransform,glPresentation,glStripDone,realtimeGL,photoUniforms,progressiveGL,agxGL)
   }
-  return new Blob(['const {',Object.keys(data).join(','),'}=',JSON.stringify(data),';\n',
+  const blob=new Blob(['const {',Object.keys(data).join(','),'}=',JSON.stringify(data),';\n',
     functions.join('\n'),'\ngraphicsThread()'],{type:'text/javascript'})
+  cache.set(key,blob)
+  if(cache.size>8)cache.delete(cache.keys().next().value)
+  return blob
 }
 
 // One strip in flight per device. A timeout rejects the pending operation,
@@ -189,7 +202,7 @@ function graphicsDevice(mode,kind,variant=0,photo=false){
 // WebGPU device. Keep at most two idle workers shared between both modes.
 let idleGraphics
 function graphicsKey(mode,kind,variant,photo=false){
-  return [mode,kind,mode==='WebGPU'?0:variant,!!photo].join('/')
+  return [mode,kind,mode==='WebGPU'?0:variant,photo||false].join('/')
 }
 function takeGraphics(mode,kind,variant,photo=false){
   return idleGraphics?.take(graphicsKey(mode,kind,variant,photo))||graphicsDevice(mode,kind,variant,photo)

@@ -146,6 +146,11 @@ def exercise(browser, url):
                 const third=await gl.stream({...a,stream:{...a.stream,temporal:true}},0,s.h)
                 if(!(third.reuse>0&&third.reuse<=.6))throw Error('Geometry cache failed without temporal smoothing')
                 if(gl.reframe(s,99,true).bitmap)throw Error('Stale frame presented')
+                const enlarged={...b,refW:2*s.w,refH:2*s.h,stream:{...b.stream,temporal:true,upscale:true}}
+                await gl.stream(enlarged,0,s.h)
+                const up=gl.reframe(enlarged,1,false)
+                if(up.bitmap.width!==2*s.w||up.bitmap.height!==2*s.h)throw Error('Temporal upscaling unavailable')
+                up.bitmap.close()
               }
               const [fresh,depth]=await engine.sample(s,0,s.h)
               if(!fresh.every((v,i)=>v===ref[i])||!depth.every((v,i)=>v===guide[i]))
@@ -168,6 +173,22 @@ def exercise(browser, url):
         if(!pixels.every(Number.isFinite))throw Error('Photo shader '+kind)
       }
       canvas.getContext('webgl2').getExtension('WEBGL_lose_context')?.loseContext()
+      for(const name of ['Crystal Showcase','Luxury Jewellery','Fine Art Sculpture','Porcelain Gallery']){
+        $('#photograph').value=name;$('#photograph').onchange()
+        cancelAnimationFrame(frame);frame=0;clearTimeout(timer)
+        const s={...scene(),w:64,h:48,refH:48,samples:16,bounces:3,traced:true,diffusion:.15,pass:2}
+        const d=await lab.hardware.choose(s)
+        if(d?.name!=='WebGL 2')throw Error('Expected WebGL 2 for '+name)
+        const [rgb]=await d.sample(s,0,s.h)
+        const [next]=await d.sample({...s,floorMaterial:'Mirror',absorption:3},0,s.h)
+        if(!rgb.every(Number.isFinite)||!next.every(Number.isFinite)||!next.some((v,i)=>rgb[i]!==v))
+          throw Error('Missing floor or glass response for '+name)
+        if(name==='Crystal Showcase'){
+          const [tinted]=await d.sample({...s,absorption:3},0,s.h)
+          if(!tinted.some((v,i)=>rgb[i]!==v))throw Error('Glass absorption ignored')
+          if(await lab.hardware.choose({...s,caustics:1}))throw Error('Photon path requires CPU')
+        }
+      }
       await lab.load('studio_small_03.hdr')
       for(const name of Object.keys(photographs)){
         $('#photograph').value=name;$('#photograph').onchange()

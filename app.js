@@ -161,6 +161,7 @@ applyPreset('Product photography')
 editor=createStudioControls()
 lab=createLab()
 photo=createPhotography()
+const cameraPath=createCameraPath()
 createBenchmark()
 editor.mode(false)
 preset.onchange=()=>{applyPreset(preset.value);request()}
@@ -410,6 +411,7 @@ function completeGPU(s,started,backend,device){
 // Keep the most recent camera pose while a Studio strip is in flight.
 // Previews and final passes share the scheduler so they never race a readback.
 const cadence=createCadence()
+const tuning=navigationTuner()
 let studioQueued,studioDrawing=false,bitmapContext
 function showStudioBitmap(bitmap){
   if(surface.width!==bitmap.width)surface.width=bitmap.width
@@ -450,6 +452,7 @@ async function drawStudioGPU(next,session){
         }
         const camera=bitmapContext?()=>current:null
         const stream=flight&&camera?{...flight.options,id:flight.id,
+          upscale:flight.options.upscale&&(!flight.duration||flight.duration<Math.max(55,3000/flight.options.fps)),
           cursor:zoom!==targetZoom?[.5+anchorX,.5-anchorY]:[-1,-1]}:null
         const result=await lab.hardware.submit({backend,camera,stream},s,0,s.h,null,live,()=>{})
         if(!result||!live()){result?.bitmap?.close();continue}
@@ -765,7 +768,7 @@ function schedule(){
   if(!frame)frame=requestAnimationFrame(tick)
 }
 function moving(){
-  return autoZoom||spin.checked||targetYaw!==yaw||targetPitch!==pitch||targetZoom!==zoom
+  return cameraPath.playing||autoZoom||spin.checked||targetYaw!==yaw||targetPitch!==pitch||targetZoom!==zoom
 }
 function adaptiveStudio(s){
   return s.studio&&!$('#quality').selectedIndex&&!lab.region&&
@@ -829,11 +832,15 @@ function tick(now){
   if(lastTick&&gpu&&current?.preview&&!current.cpu){
     // Direct WebGL presentation is asynchronous. Use the actual animation
     // interval instead of timing the non-blocking drawArrays call.
-    gpuPixels=previewBudget(gpuPixels,current.w*current.h/(current.load||1),elapsed,gpu.software?160000:1650000)
+    const pixels=current.w*current.h/(current.load||1)
+    const learned=current.studio&&!gpu.software&&moving()?
+      tuning.measure(current,'Direct',gpuPixels,pixels,elapsed,gpu.gpuMs):null
+    gpuPixels=learned??previewBudget(gpuPixels,pixels,elapsed,gpu.software?160000:1650000)
   }
   lastTick=now
   const blend=1-Math.exp(-dt/85)
   const ease=(a,b)=>Math.abs(b-a)<.0001?b:a+(b-a)*blend
+  if(cameraPath.playing)cameraPath.advance(now)
   if(spin.checked)targetYaw+=dt*.00024
   yaw=ease(yaw,targetYaw);pitch=ease(pitch,targetPitch)
   if(autoZoom){
@@ -851,12 +858,15 @@ function tick(now){
 }
 function draw(preview,intermediate=false,fullDetail=false,now=performance.now()){
   const s=scene(),w=Math.max(1,view.clientWidth),h=Math.max(1,view.clientHeight)
+  // Lens and aperture animate with the camera. Keep completed previews
+  // presentable while a slower device is tracing the next pose.
+  if(preview&&cameraPath.playing)s.key='path/'+cameraPath.run
   if(preview&&output.reuse(s,w,h))return true
   if(preview)photo.clearOverlay()
   const previewGL=!policy.windows&&(s.engineMode==='WebGL 2'||(!manual&&policy.allows(s.engineMode)))
   const windowsGPU=policy.windows&&!policy.forcedCPU&&!studio&&!manual&&zoom<800
   const studioGPU=policy.windows&&studio&&(preview||intermediate)&&lab.hardware.supports(s)
-  const useGPU=windowsGPU||studioGPU||gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:((preview||intermediate)&&previewGL&&s.placement!=='Wall mounted'&&!s.imperfection&&!s.anisotropy&&!s.film&&!s.fog&&s.pedestal==='None'&&s.floorMaterial==='Seamless'))
+  const useGPU=windowsGPU||studioGPU||gpu&&!driverBlocked&&zoom<800&&(!studio?!manual:((preview||intermediate)&&previewGL&&s.placement!=='Wall mounted'&&!s.imperfection&&!s.anisotropy&&!s.film&&!s.fog&&!(s.properties[3]>.01&&s.caustics)))
   const full=Math.min(devicePixelRatio,Math.sqrt((useGPU&&!policy.windows?3500000:1600000)/(w*h)))
   const adaptive=policy.windows&&!useGPU&&!fullDetail&&(!studio||adaptiveStudio(s))
   let settled=adaptive?interactiveBudget(previewRate,studio):Infinity
@@ -865,6 +875,12 @@ function draw(preview,intermediate=false,fullDetail=false,now=performance.now())
     // viewports can go straight to full detail.
     settled=Math.max(24000,Math.min(150000,Math.round(previewRate*250)))
     if(w*h*full*full<=settled*1.5)settled=Infinity
+  }
+  if(preview&&studio&&moving()){
+    if(studioGPU&&policy.resolve(s.engineMode)==='WebGL 2'){
+      const options=lab.cadence.settings()
+      if(!options.native)studioPixels=tuning.seed(s,options.profile,studioPixels)
+    }else if(useGPU&&!policy.windows&&!gpu.software)gpuPixels=tuning.seed(s,'Direct',gpuPixels)
   }
   const previewPixels=windowsGPU?normalPixels:studioGPU?studioPixels:useGPU?gpuPixels:cpuPixels
   const budget=preview?previewPixels*(s.load||1):intermediate?(useGPU?refinementBudget(previewPixels):150000):settled
@@ -938,6 +954,7 @@ function draw(preview,intermediate=false,fullDetail=false,now=performance.now())
   }
 }
 function request(keepOpening=false){
+  if(cameraPath.playing)cameraPath.stop()
   if(output.exporting)return
   clearTimeout(refineTimer)
   if(keepOpening!==true)opening=null

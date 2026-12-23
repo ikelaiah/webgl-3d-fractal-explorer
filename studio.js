@@ -374,7 +374,13 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       for(let c=0;c<3;c++){
         const fresnel=f0[c]+(1-f0[c])*f
         if(ground&&transmission>.1&&visible<1)out[c]+=flux*color[c]*transmission*(1-visible)*finish.tint[c]*albedo[c]*lambert*.21
-        out[c]+=color[c]*flux*(albedo[c]*(1-f0[c])*diffuse+spec*fresnel+coatSpec)
+        let diffuseLight=diffuse
+        if(s.diffusion&&sss){
+          const mean=s.diffusion*(.18+.82*albedo[c])
+          const scattered=sss*exp(-max(.002,thickness)/mean)*(.2+.8*max(0,-nl))
+          diffuseLight=baseWeight*((1-.5*sss)*lambert*visible+scattered)/PI
+        }
+        out[c]+=color[c]*flux*(albedo[c]*(1-f0[c])*diffuseLight+spec*fresnel+coatSpec)
       }
     }
     return out
@@ -538,23 +544,33 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
     }
     return result
   }
+  // Sample the visible GGX normal distribution via a spherical cap
+  // (Dupuy & Benyoub). The cap excludes normals facing away from the eye.
+  function visibleHalf(n,d,u,v,alpha,phi,x){
+    const view=norm([-alpha*dot(d,u),-alpha*dot(d,v),max(.0001,-dot(d,n))])
+    const z=1-x*(1+view[2]),radial=sqrt(max(0,1-z*z))
+    const a=alpha*(view[0]+radial*cos(phi)),b=alpha*(view[1]+radial*sin(phi))
+    return norm(add(add(n.map(t=>t*(view[2]+z)),u,a),v,b))
+  }
   function scatterBounce(n,d,r,depth,facing,origin,albedo,f0,baseWeight,result,spec,indirect){
       // One continuation sampled from the mixture. Dividing by the full
       // mixture PDF gives the balance heuristic for the two BRDF lobes.
-      const probability=max(.1,min(.92,.16+.7*metal+.1*coat))
+      const probability=max(.1,min(.92,.16+.7*metal+.1*coat+(s.traced?.24:0)))
       const survive=depth<2?1:min(.9,max(.2,Math.max(...albedo,...f0)))
       if(random()<survive){
         const [u,v]=basis(n),phi=random()*2*PI,x=random(),a2=max(.00004,r**4)
         const glossy=random()<probability
         const h=glossy?sqrt((1-x)/(1+(a2-1)*x)):sqrt(1-x)
         const lateral=sqrt(max(0,1-h*h))
-        const sample=add(add(n.map(k=>k*h),u,lateral*cos(phi)),v,lateral*sin(phi))
+        const sample=glossy&&s.traced?visibleHalf(n,d,u,v,sqrt(a2),phi,x):
+          add(add(n.map(k=>k*h),u,lateral*cos(phi)),v,lateral*sin(phi))
         const l=glossy?add(d,sample,-2*dot(d,sample)):sample
         const nl=dot(n,l)
         if(nl>0){
           const half=norm(add(l,d,-1)),nh=clamp(dot(n,half)),vh=max(.0001,dot(l,half))
           const D=a2/(PI*(1+(a2-1)*nh*nh)**2)
-          const pdf=(1-probability)*nl/PI+probability*D*nh/(4*vh)
+          const specPDF=s.traced?D/(2*(facing+sqrt(a2+(1-a2)*facing*facing))):D*nh/(4*vh)
+          const pdf=(1-probability)*nl/PI+probability*specPDF
           const k=(1+r)**2/8,G=nl/(4*(facing*(1-k)+k)*(nl*(1-k)+k))
           const incoming=radiance(origin,l,depth+1,true)
           if(incoming)for(let c=0;c<3;c++){
@@ -617,8 +633,14 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       fresnel[c]=f0[c]+(max(1-r,f0[c])-f0[c])*fr
     }
     let thickness=0
-    if(scatter)for(const step of [.025,.08,.19]){
+    if(scatter&&!s.diffusion)for(const step of [.025,.08,.19]){
       thickness+=max(0,min(step,-field(x-step*n[0],y-step*n[1],z-step*n[2])))
+    }
+    if(s.diffusion&&scatter){
+      for(let i=1;i<=3;i++){
+        const step=i*s.diffusion*.5
+        thickness+=clamp(.5-field(x-step*n[0],y-step*n[1],z-step*n[2])/step)*step/3
+      }
     }
     const baseWeight=(1-metal)*(1-transmission)
     const result=direct(p,n,d,e,albedo,f0,r,baseWeight,coat,scatter,thickness,false,depth)
@@ -638,15 +660,20 @@ function studioRenderer(s,look,{field,trace,visibility,ray}){
       const g=clamp(.5+(.5-edge)/(.015+r*r*t))*src[3]/(8+32*r*r)
       for(let i=0;i<3;i++)spec[i]+=color[i]*g
     }
-    if(!physical&&depth<maxBounce&&continuation<(transmission>.5?.2:.5)&&dot(n,reflected)>0&&(metal>.15||r<.35||coat>.2)){
+    if(!physical&&depth<maxBounce&&continuation<(transmission>.5?.2:.5)&&dot(n,reflected)>0&&(s.traced||metal>.15||r<.35||coat>.2)){
       let bounce=reflected
-      if(progressive){
+      if(progressive&&s.traced){
+        const [u,v]=basis(n),phi=random()*2*PI,x=random()
+        const half=visibleHalf(n,d,u,v,r*r,phi,x)
+        const sample=add(d,half,-2*dot(d,half))
+        if(dot(sample,n)>0)bounce=sample
+      }else if(progressive){
         const [u,v]=basis(reflected),[a,b]=disk()
         const sample=norm(add(add(reflected,u,a*r*r),v,b*r*r))
         if(dot(sample,n)>0)bounce=sample
       }
       const indirect=radiance(origin,bounce,depth+1,true)
-      if(indirect)spec=spec.map((v,c)=>indirect[c]*(1-r*.5)+v*r*.5)
+      if(indirect)spec=s.traced?indirect:spec.map((v,c)=>indirect[c]*(1-r*.5)+v*r*.5)
     }
     const through=transmission?transmit(p,n,d,e,depth>=2&&continuation<.5?maxBounce:depth):null
     const indirect=s.hdr&&progressive&&baseWeight>0?irradiance(p,n,e):env.ambient.map(l=>l*envPower*(.72+.33*n[1])*ambient)

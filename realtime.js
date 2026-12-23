@@ -32,7 +32,7 @@ function realtimeGL(gl,canvas,trace){
     }
     return {use,textures}
   }
-  let front=surface(),back=surface(),scratch=surface()
+  let front=surface(),back=surface(),scratch=surface(),high,displayFrame
   const displayed=[]
   const present=glPresentation(gl,canvas,displayed)
   function pass(fragment){
@@ -73,13 +73,13 @@ function realtimeGL(gl,canvas,trace){
     layout(location=1) out vec4 normalDepth;
     // Inverse project along the new ray. Reject silhouettes and depth
     // discontinuities rather than letting them inherit neighbouring hits.
-    bool lookup(out ivec2 hit,out vec4 g){
+    bool lookup(vec2 pixel,out ivec2 hit,out vec4 g){
       vec2 size=p[3].xy;
-      vec2 uv=(gl_FragCoord.xy+offsets.xy-.5*size)/size.y;
+      vec2 uv=(pixel+offsets.xy-.5*size)/size.y;
       vec3 d=vec3(vec2(uv.x,-uv.y-p[4].y)*p[4].x,1.);
       vec3 ray=vec3(dot(p[0].xyz,d),dot(p[1].xyz,d),dot(p[2].xyz,d));
       if(ray.z<=.01)return false;
-      vec2 q=gl_FragCoord.xy;
+      vec2 q=clamp(pixel,vec2(.5),size-.5);
       g=texelFetch(geometry,ivec2(q),0);
       for(int k=0;k<2;k++){
         float z=abs(g.w),t=(z-p[2].w)/ray.z;
@@ -113,7 +113,7 @@ function realtimeGL(gl,canvas,trace){
       if(distance(gl_FragCoord.xy/p[3].xy,cursor)<.115)return;
       if(((pos.x+pos.y+int(config.x))&1)!=0)return;
       vec4 g;
-      if(!lookup(hit,g)||!smoothPatch(hit))return;
+      if(!lookup(gl_FragCoord.xy,hit,g)||!smoothPatch(hit))return;
       if(g.w>0.&&config.y>.32)return;
       if(g.w<0.&&config.z>.0)return;
       vec4 old=texelFetch(previous,hit,0);
@@ -125,14 +125,32 @@ function realtimeGL(gl,canvas,trace){
   const resolve=pass(history+`
     uniform highp sampler2D fresh,guide;
     void main(){
-      ivec2 pos=ivec2(gl_FragCoord.xy),hit;
+      bool upscale=config.x>1.;
+      vec2 pixel=upscale?gl_FragCoord.xy*.5-offsets.xy:gl_FragCoord.xy;
+      ivec2 size=ivec2(p[3].xy),pos=clamp(ivec2(pixel),ivec2(0),size-1),hit;
       color=texelFetch(fresh,pos,0);
       normalDepth=texelFetch(guide,pos,0);
+      if(upscale){
+        // Reconstruct each display subpixel from its own camera ray.
+        // Refuse interpolation across steps, folds and floor boundaries.
+        vec2 f=fract(pixel-.5);
+        vec3 sum=vec3(0.);float total=0.;
+        for(int i=0;i<4;i++){
+          ivec2 d=ivec2(i%2,i/2);
+          ivec2 q=clamp(ivec2(floor(pixel-.5))+d,ivec2(0),size-1);
+          vec4 h=texelFetch(guide,q,0);
+          if(abs(normalDepth.w-h.w)>.015*abs(normalDepth.w)||dot(h.xyz,normalDepth.xyz)<.93)continue;
+          vec2 w=mix(1.-f,f,vec2(d));
+          sum+=w.x*w.y*texelFetch(fresh,q,0).rgb;
+          total+=w.x*w.y;
+        }
+        if(total>.01)color.rgb=mix(color.rgb,sum/total,.82);
+      }
       vec4 g;
-      if(color.a<0.||!lookup(hit,g))return;
+      if(color.a<0.||!lookup(pixel,hit,g))return;
       if(abs(g.w-normalDepth.w)>.012*abs(normalDepth.w)||dot(g.xyz,normalDepth.xyz)<.96)return;
       vec4 old=texelFetch(previous,hit,0);
-      if(old.a<0.||distance(gl_FragCoord.xy/p[3].xy,cursor)<.075)return;
+      if(old.a<0.||distance(pixel/p[3].xy,cursor)<.075)return;
       // Clip history to current local radiance. Large lighting changes,
       // reflections and polished highlights are reactive.
       vec3 lo=color.rgb,hi=lo;
@@ -146,7 +164,7 @@ function realtimeGL(gl,canvas,trace){
       }
       float change=length(old.rgb-color.rgb)/(.1+length(color.rgb));
       float confidence=(1.-smoothstep(.05,.32,change))*(1.-config.y)*config.w;
-      float n=min(old.a,5.)*confidence;
+      float n=min(old.a,upscale?2.:5.)*confidence;
       color=vec4(mix(color.rgb,clamp(old.rgb,lo,hi),n/(1.+n)),1.+n);
     }`)
   const timing=gl.getExtension('EXT_disjoint_timer_query_webgl2')
@@ -214,7 +232,7 @@ function realtimeGL(gl,canvas,trace){
     const temporal=compatible&&o.temporal,cache=compatible&&o.cache
     const jitter=o.temporal?[[.125,.375],[-.375,.125],[-.125,-.375],[.375,-.125]][serial%4]:[0,0]
     const [rough,metal,,,,,coat]=s.properties
-    const reactive=Math.min(1,metal+coat*.5+Math.max(0,.5-rough)*2)
+    const reactive=Math.min(1,metal+coat*.5+Math.max(0,.5-rough)*2+s.properties[3])
     const settings=[serial%2,reactive,s.reflection,Math.max(0,1-Math.hypot(matrix?.[3]||0,matrix?.[7]||0,matrix?.[11]||0)/s.distance*8)]
     const offsets=[jitter[0],-jitter[1],frame?.shift[0]||0,-(frame?.shift[1]||0)]
     const target=temporal?scratch:back
@@ -247,7 +265,15 @@ function realtimeGL(gl,canvas,trace){
       if(last&&temporal){
         back.use(s.w,s.h)
         gl.viewport(0,0,s.w,s.h)
-        resolve([...front.textures,...scratch.textures],matrix,settings,offsets,scene.stream.cursor)
+        const inputs=[...front.textures,...scratch.textures]
+        resolve(inputs,matrix,settings,offsets,scene.stream.cursor)
+        if(scene.stream.upscale&&s.w*s.h<=200000&&2*s.w<=s.refW&&2*s.h<=s.refH){
+          high??=surface()
+          high.use(s.w*2,s.h*2)
+          gl.viewport(0,0,s.w*2,s.h*2)
+          resolve(inputs,matrix,[2,...settings.slice(1)],offsets,scene.stream.cursor)
+          active.high=true
+        }
       }
     }finally{
       gl.disable(gl.DEPTH_TEST)
@@ -257,7 +283,8 @@ function realtimeGL(gl,canvas,trace){
       ;[front,back]=[back,front]
       frame=active.scene
       serial++
-      displayed.splice(0,2,...front.textures)
+      displayFrame=active.high?{...frame,w:frame.w*2,h:frame.h*2,shift:[0,0]}:frame
+      displayed.splice(0,2,...(active.high?high:front).textures)
       sampleReuse(active.cache)
     }
     if(gl.getError()||gl.isContextLost())throw Error('Navigation framebuffer failed')
@@ -266,8 +293,8 @@ function realtimeGL(gl,canvas,trace){
   function reframe(to,id,warp){
     if(!frame||frame.stream.id!==id||frame.key!==to.key)return {}
     const warped=warp&&previewTransform(frame,to)[18]===1
-    const bitmap=present(frame,warped?to:frame)
-    return {bitmap,serial,warped,size:[frame.w,frame.h]}
+    const bitmap=present(displayFrame,warped?to:displayFrame)
+    return {bitmap,serial,warped,size:[displayFrame.w,displayFrame.h]}
   }
   return {strip,reframe}
 }

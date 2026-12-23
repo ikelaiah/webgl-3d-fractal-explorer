@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Forma — 3D Fractal Explorer</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=030">
+<link rel="stylesheet" href="style.css?v=040">
 <header><svg id="mark" viewBox="-22 -22 44 44"></svg><b>Forma</b><span>Fractal Explorer</span><div id="modes" role="group" aria-label="Viewing mode">
 <button data-icon="normal" aria-pressed="true">Normal</button><button data-icon="studio" aria-pressed="false">Studio</button>
 </div><nav>
@@ -54,7 +54,9 @@
 <div id="colors" role="group" aria-label="Color palettes"></div>
 <h2>Material <output id="finishName"></output></h2>
 <details class="adjust" id="properties"><summary>Surface properties</summary>
-<div id="propertyRanges"></div><button class="action" id="resetFinish">Restore finish</button></details>
+<div id="propertyRanges"></div>
+<label class="line variation">Scattering<select id="diffusion"><option>Classic</option><option>Diffusion</option></select></label>
+<div id="diffuseRanges" hidden></div><button class="action" id="resetFinish">Restore finish</button></details>
 <details class="adjust" id="microPanel"><summary>Surface imperfections</summary>
 <label class="line">Pattern<select id="flaw"><option>Scratches</option><option>Pores</option><option>Fingerprints</option><option>Cracked glaze</option><option>Dust</option><option>Inclusions</option><option>Edge wear</option><option>Fine grain</option></select></label>
 <div id="micro"></div></details>
@@ -82,7 +84,9 @@
 <details class="adjust"><summary>Light positions &amp; size</summary>
 <div id="sourceSelect" role="group" aria-label="Position light"></div>
 <div id="positions"></div></details>
-<details class="adjust" open><summary>Shadows &amp; floor</summary><div id="ground"></div></details>
+<details class="adjust" open><summary>Shadows &amp; floor</summary><div id="ground"></div>
+<label class="line variation">Reflections<select id="reflectionMode"><option>Classic</option><option>Traced</option></select></label>
+<p class="note">Traced reflections use progressive samples and light bounces.</p></details>
 <details class="adjust" open><summary>Backdrop &amp; tone</summary>
 <label class="line variation">Backdrop<select id="background"><option>Gradient</option><option>Solid</option></select></label>
 <div id="skyColors" class="line"></div>
@@ -93,6 +97,14 @@
 <section id="cameraPanel" hidden>
 <button id="cameraStudio" class="action">Switch to Studio</button>
 <div id="cameraControls" hidden>
+<details class="adjust" id="cameraPath"><summary>Camera path</summary>
+<p class="note">Add a view, move the camera, then add another. Each keyframe stores the camera, lens and focus.</p>
+<div id="cameraKeys"></div>
+<div class="line pathActions"><button id="addKey">Add view</button><button id="playPath">Play</button></div>
+<label class="line variation">Motion<select id="pathEase"><option>Smooth</option><option>Linear</option></select></label>
+<label>Duration <output id="lengthLabel"></output><input type="range" id="pathSeconds" min="1" max="60" value="4"></label>
+<label>Position <output id="playhead"></output><input type="range" id="scrub" min="0" max="1000" value="0"></label>
+<button class="action" id="exportPath">Export animation</button></details>
 <div id="sampling"></div>
 <p class="note" id="qualityHelp"></p>
 <h2>Lens</h2>
@@ -119,7 +131,11 @@
 <p>Open Performance settings beside Controls to set CPU workers or show live render statistics. Windows shows a cached Mandelbulb while it checks hardware WebGL 2. Normal and Studio Auto fall back to CPU if the check fails. A reduced preview sharpens after you stop moving. Full detail starts refinement immediately. Click the renderer indicator in Normal mode to switch between CPU and WebGL 2 or cancel the test. Deep zoom uses double precision on the CPU. Open Render to choose a progressive engine, set a noise limit, or select a region. The library icon saves scenes and compares renders. Set the sample count and depth of field under Camera. Save image opens PNG export options.</p></dialog>
 <dialog id="exportPanel"><form method="dialog"><button data-icon="close" title="Close export"></button></form>
 <h1>Export</h1>
-<label class="line variation">Format<select id="format"><option>PNG</option><option>PNG 16-bit</option><option>Radiance HDR</option><option>Render passes</option><option>Turntable APNG</option><option>Material batch</option></select></label>
+<label class="line variation">Format<select id="format"><option>PNG</option><option>PNG 16-bit</option><option>Radiance HDR</option><option>Render passes</option><option>Turntable APNG</option><option>Camera WebM</option><option>Camera APNG</option><option>Material batch</option></select></label>
+<div id="movieOptions" hidden>
+<label class="line variation">Frame rate<select id="movieFPS"><option>12</option><option selected>24</option><option>30</option><option>60</option></select></label>
+<label class="line variation">Video quality<select id="movieQuality"><option>High</option><option>Very high</option></select></label>
+</div>
 <div id="turntable" hidden><label class="line variation">Frames<select id="frames"><option>12</option><option selected>36</option><option>72</option><option>120</option></select></label><label class="line variation">Frame rate<select id="fps"><option>12</option><option selected>24</option><option>30</option></select></label></div>
 <div id="batchList" hidden></div>
 <label class="line variation">Resolution<select id="resolution"><option value="0">Current view</option><option value="640">640 × 360</option><option value="1280">HD</option><option value="1920">Full HD</option><option value="3840">4K UHD</option><option value="7680">8K UHD</option></select></label>
@@ -140,6 +156,9 @@
 <label class="line">Engine<select id="device"><option>Auto</option><option>WebGPU</option><option>WebGL 2</option><option>CPU</option></select></label>
 <p class="note" id="devicePolicy"></p>
 <p class="note" id="deviceNote"></p>
+<label class="line">Auto GPU calibration<input id="calibrate" type="checkbox" checked></label>
+<p class="note" id="calibrationInfo">Move the camera in WebGL 2 to learn a preview budget.</p>
+<button class="action" id="resetCalibration">Reset calibration</button>
 <details class="adjust" id="benchmark"><summary>Studio benchmark</summary>
 <p class="note">Compare engines on a 256 × 144 Mandelbulb orbit, zoom and four-pass still. Run each engine separately while the tab is visible.</p>
 <canvas id="testView" width="256" height="144" hidden></canvas>
@@ -154,6 +173,7 @@
 <details class="adjust"><summary>Motion settings</summary>
 <label class="line">Depth reprojection<input id="reproject" type="checkbox" checked></label>
 <label class="line">Temporal accumulation<input id="temporal" type="checkbox" checked></label>
+<label class="line">Temporal upscaling<input id="upscale" type="checkbox" checked></label>
 <label class="line">Geometry caching<input id="reuseGeometry" type="checkbox" checked></label>
 <label class="line">Camera prediction<input id="predict" type="checkbox" checked></label>
 </details>
@@ -188,6 +208,6 @@
 <div id="split"><img id="after" alt="After"><img id="before" alt="Before"><i></i></div>
 <input type="range" min="0" max="100" value="50" aria-label="Comparison position" id="divider">
 </dialog>
-<script src="formats.js?v=030"></script><script src="sampling.js?v=030"></script><script src="cadence.js?v=030"></script><script src="realtime.js?v=030"></script><script src="lab.js?v=030"></script><script src="library.js?v=030"></script>
-<script src="studio.js?v=030"></script><script src="controls.js?v=030"></script><script src="output.js?v=030"></script><script src="render.js?v=030"></script><script src="progressive.js?v=030"></script><script src="gpu.js?v=030"></script><script src="motion.js?v=030"></script><script src="navigation.js?v=030"></script><script src="kernel.js?v=030"></script><script src="accelerate.js?v=030"></script><script src="presentation.js?v=030"></script><script src="graphics.js?v=030"></script><script src="catalog.js?v=030"></script><script src="benchmark.js?v=030"></script><script src="photography.js?v=030"></script><script src="app.js?v=030"></script>
+<script src="formats.js?v=040"></script><script src="sampling.js?v=040"></script><script src="cadence.js?v=040"></script><script src="realtime.js?v=040"></script><script src="lab.js?v=040"></script><script src="library.js?v=040"></script>
+<script src="studio.js?v=040"></script><script src="controls.js?v=040"></script><script src="camera.js?v=040"></script><script src="video.js?v=040"></script><script src="output.js?v=040"></script><script src="render.js?v=040"></script><script src="progressive.js?v=040"></script><script src="gpu.js?v=040"></script><script src="motion.js?v=040"></script><script src="navigation.js?v=040"></script><script src="kernel.js?v=040"></script><script src="accelerate.js?v=040"></script><script src="presentation.js?v=040"></script><script src="graphics.js?v=040"></script><script src="catalog.js?v=040"></script><script src="benchmark.js?v=040"></script><script src="photography.js?v=040"></script><script src="app.js?v=040"></script>
 </html>
