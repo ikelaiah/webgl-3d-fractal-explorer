@@ -77,8 +77,7 @@ async function createCompute(adapter,source){
     }
     const uniform={uniform1f:put,uniform1i:put,uniform3fv:put,uniform4fv:put}
     const allocate=(size,usage)=>device.createBuffer({size,usage})
-    let uploadedTree
-    const params=allocate(values.byteLength+12*1024*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST)
+    const params=allocate(values.byteLength,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST)
     let capacity=0,buffers=[],staging,maskData,group,presenter,lost=false
     device.lost.then(()=>{lost=true})
     device.onuncapturederror=event=>{console.warn(event.error.message);lost=true}
@@ -99,11 +98,6 @@ async function createCompute(adapter,source){
       if(mask)device.queue.writeBuffer(maskData,0,Uint32Array.from(mask))
       configureShader({...s,strip:from,linear:true,masked:!!mask},uniform,k=>k)
       values[kernelLayout.rows]=rows
-      const tree=s.kind>=15&&construction(s)
-      if(tree&&tree!==uploadedTree){
-        device.queue.writeBuffer(params,values.byteLength,tree.data)
-        uploadedTree=tree
-      }
       device.queue.writeBuffer(params,0,values)
       const encoder=device.createCommandEncoder(),pass=encoder.beginComputePass()
       pass.setPipeline(pipeline)

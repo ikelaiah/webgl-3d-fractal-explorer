@@ -526,7 +526,7 @@ function renderTile({id,s,start,end,mask,guide}){
 }
 function workerSource(){
   const constants='const materials='+JSON.stringify(materials)+',surfaceDefaults='+JSON.stringify(surfaceDefaults)+',studios='+JSON.stringify(studios)
-  const functions=[construction,primitiveField,marchRadius,develop,developSteps,studioRenderer,appearance,mandelboxSettings,gasketSpheres,renderer,renderTile]
+  const functions=[gasketLimit,foldDepth,marchRadius,develop,developSteps,studioRenderer,appearance,mandelboxSettings,gasketSpheres,renderer,renderTile]
   return new Blob([constants,'\n',functions.join('\n'),`
 let map,lightMap
 onmessage=({data})=>{

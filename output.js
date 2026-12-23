@@ -349,7 +349,7 @@ function createOutput(){
     state.backend=state.blur&&state.deep?null:await lab.hardware.choose(s)
     if(!live(state))return
     if(s.studio&&s.properties[3]>.1&&s.caustics&&!s.transparent){
-      const key=JSON.stringify([s.key,s.kind,s.variant,s.iterations,s.material,s.properties,s.power,s.twist])
+      const key=JSON.stringify([s.key,s.kind,s.variant,foldDepth(s),s.kind===6?gasketLimit(s):0,s.material,s.properties,s.power,s.twist])
       if(cache?.key!==key){
         const map=await lightMap(state,s)
         if(!live(state))return

@@ -29,7 +29,7 @@ function sheet(name,w,h,cols,items){
 }
 sheet('shapes',144,108,5,shapes.flatMap(({width,variants},i)=>variants.map((_,variant)=>({
   ...pose(i),variant,julia:julias[variant],thumb:true,iterations:14,
-  scale:i>=15?[.72,.82,.71,.95,.72,.86,.9,.71,.84,.75][i-15]:Math.max(.79,width-.04),palette:[[66,100,116],[160,196,210],[241,247,243]]
+  scale:i>=15?[.82,.86,.9,.84][i-15]:Math.max(.79,width-.04),palette:[[66,100,116],[160,196,210],[241,247,243]]
 }))))
 if(process.argv.includes('--shapes'))process.exit(0)
 sheet('materials',72,72,9,Object.keys(render.materials).map(material=>{

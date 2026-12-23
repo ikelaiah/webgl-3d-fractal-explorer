@@ -6,7 +6,9 @@ function generatedShape(seed,catalog){
     state=(Math.imul(1664525,state)+1013904223)>>>0
     return Math.floor(state/4294967296*n)
   }
-  const kind=next(catalog.length),variant=next(catalog[kind].variants.length)
+  // Preserve the first draw of v0.6 seeds for surviving families.
+  const id=next(25),index=catalog.findIndex(shape=>shape.id===id)
+  const kind=index<0?next(catalog.length):index,variant=next(catalog[kind].variants.length)
   return {kind,variant,form:next(161)-80,twist:next(61)-30,power:kind?8:5+next(7),iterations:10+next(9)}
 }
 
@@ -35,7 +37,7 @@ function createGallery(){
     const ids=new Set(JSON.parse(localStorage.getItem(key)||'[]'))
     shapes.forEach(({variants},i)=>{
       for(const j of [null,...variants.keys()]){
-        const id=i+'/'+(j??'')
+        const id=shapes[i].id+'/'+(j??'')
         if(ids.has(id))stars.set(id,[i,j])
       }
     })
@@ -57,7 +59,7 @@ function createGallery(){
   }
   category.onchange=()=>{filter();list.scrollTop=0;saved.scrollTop=0}
   function star(button,j){
-    const id=kind+'/'+(j??''),active=stars.has(id)
+    const id=shapes[kind].id+'/'+(j??''),active=stars.has(id)
     button.setAttribute('aria-pressed',active)
     button.textContent=active?'★':'☆'
     button.title=(active?'Remove favourite · ':'Favourite · ')+title(kind,j)

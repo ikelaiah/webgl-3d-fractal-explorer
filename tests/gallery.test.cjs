@@ -2,7 +2,6 @@ const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const {shapes,julias}=require('../catalog.js')
 const {generatedShape}=require('../gallery.js')
-const {construction,primitiveField}=require('../geometry.js')
 const renderer=require('../render.js')
 
 function pose(kind,variant,form){
@@ -38,7 +37,7 @@ for(const [i,shape] of shapes.entries()){
 }
 
 test('Seeds repeat geometry within the UI ranges',()=>{
-  assert.equal(shapes.length,25)
+  assert.equal(shapes.length,19)
   const kinds=new Set()
   for(let i=0;i<1000;i++){
     const seed=Math.imul(0x9e3779b1,i)>>>0
@@ -52,23 +51,12 @@ test('Seeds repeat geometry within the UI ranges',()=>{
   assert.equal(kinds.size,shapes.length)
 })
 
-test('Packed trees fit GPU buffers and traversal does not depend on previous rays',()=>{
-  for(const kind of [15,17,18,19,22,24])for(let variant=0;variant<5;variant++){
-    const scene={kind,variant,iterations:30,form:variant%2?1:-1}
-    const tree=construction(scene)
-    assert.equal(tree,construction(scene))
-    assert.ok(tree.data.length<=12*1024&&tree.data.length>=tree.count*12)
-    assert.equal(tree.data.length%1024,0)
-    assert.ok(tree.data.every(Number.isFinite))
-    const field=primitiveField(tree,kind)
-    const samples=Array.from({length:32},(_,i)=>[Math.cos(i),Math.sin(i*2),i/16-1])
-    const collect=p=>[field(...p),field.trap]
-    const first=samples.map(collect)
-    assert.deepEqual(samples.reverse().map(collect).reverse(),first)
-    for(let i=0;i<tree.count;i++){
-      const skip=tree.data[i*12+3]
-      if(skip<0)assert.ok(-skip>i&&-skip<=tree.count)
-      else assert.ok(skip>0)
-    }
+test('Scene IDs and seed draws survive gallery retirement without aliasing',()=>{
+  assert.deepEqual(shapes.map(shape=>shape.id),[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,16,20,21,23])
+  for(let seed=0;seed<500;seed++){
+    const first=(Math.imul(1664525,Math.imul(seed,0x9e3779b1))+1013904223)>>>0
+    const id=Math.floor(first*25/4294967296)
+    const actual=generatedShape(seed,shapes)
+    if(shapes.some(s=>s.id===id))assert.equal(shapes[actual.kind].id,id)
   }
 })

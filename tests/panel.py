@@ -56,7 +56,7 @@ def exercise(browser, url, width, height, mobile):
                     if(theme!==neutral||material!=='porcelain')return false
                 }else if(theme!==0||material!=='classic')return false
             }
-            return buttons.length===25
+            return buttons.length===19
         }""", expected_studio)
 
     check_gallery(False)
@@ -113,17 +113,17 @@ def exercise(browser, url, width, height, mobile):
     assert page.evaluate("$('#panelBody').scrollTop>0")
     tab('geometry')
     assert page.evaluate("$('#panelBody').scrollTop===0")
-    page.select_option('#category', 'Organic')
-    assert page.locator('#shapes button:visible').count() == 4
-    click('#shapes [title="Fractal lotus"]')
+    page.select_option('#category', 'Architecture')
+    assert page.locator('#shapes button:visible').count() == 3
+    click('#shapes [title="Cantor dust"]')
     click('#starShape')
-    click('#variations [title="Spiral blossom"]')
+    click('#variations [title="Dense grid"]')
     click('#starVariant')
-    assert page.evaluate("kind===24&&variant===3&&studio&&shapeForm.getAttribute('aria-label')==='Petal angle'")
-    assert len(page.evaluate("JSON.parse(localStorage.getItem('forma.favourites'))")) == 2
+    assert page.evaluate("kind===17&&variant===3&&studio&&shapeForm.getAttribute('aria-label')==='Separation'")
+    assert set(page.evaluate("JSON.parse(localStorage.getItem('forma.favourites'))")) == {'21/', '21/3'}
     page.select_option('#category', 'stars')
     click('#savedShapes button:first-child')
-    assert page.evaluate("kind===24&&variant===0&&studio")
+    assert page.evaluate("kind===17&&variant===0&&studio")
     click('#savedShapes button:last-child')
     assert page.evaluate("variant===3&&$('#variant').selectedIndex===3")
     click('#starVariant')
@@ -139,7 +139,12 @@ def exercise(browser, url, width, height, mobile):
     assert page.evaluate("""async()=>{
         choose(18,4);shapeForm.value='31'
         const record=library.capture()
+        if(record.kind!==23)return false
         choose(0)
+        for(const id of [15,17,18,19,22,24]){
+          try{await library.restore({...record,kind:id});return false}
+          catch(e){if(!/retired/.test(e.message)||kind!==0)return false}
+        }
         await library.restore(record)
         if(kind!==18||variant!==4||scene().form!==.31||!studio)return false
         choose(1,2)

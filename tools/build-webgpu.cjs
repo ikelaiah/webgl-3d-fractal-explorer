@@ -13,7 +13,6 @@ let shader=programs[0].replace(raw,formulas.join('\n')).replace('raw(p)','formul
 const layout={}
 let count=0,init=''
 shader=shader.replace('uniform highp sampler2D convergence;','')
-  .replace('uniform highp sampler2D treeMap;','')
   .replace('texelFetch(convergence,ivec2(gl_FragCoord.xy),0).r==0.','mask[gl_GlobalInvocationID.y*uint(w)+gl_GlobalInvocationID.x]==0u')
 shader=shader.replace(/uniform (\w+) ([^;]+);/g,(_,type,list)=>list.split(',').map(item=>{
   const [,key,n]=item.match(/(\w+)(?:\[(\d+)\])?/)
@@ -31,9 +30,6 @@ shader=shader.replace(/uniform (\w+) ([^;]+);/g,(_,type,list)=>list.split(',').m
 }).join('\n'))
 shader=shader.replace('vec4 ball=balls[i];',
   'int start='+layout.balls+'+4*i;vec4 ball=vec4(data[start],data[start+1],data[start+2],data[start+3]);')
-// Geometry follows the final rows value in the parameter buffer.
-shader=shader.replace(/vec4 treeValue\(int slot\)\{[^}]+\}/,
-  `vec4 treeValue(int slot){int address=${count+1}+slot*4;return vec4(data[address],data[address+1],data[address+2],data[address+3]);}`)
 shader=shader.replace('precision highp float;',`#version 450
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0) readonly buffer Config {float data[];};

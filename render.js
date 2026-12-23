@@ -172,26 +172,48 @@ function mandelboxSettings(variant){
 // Keep unbounded folds and precision picking on the original march.
 function marchRadius(s){
   if(!s.studio||s.sample)return 0
-  if(s.kind>=15)return s.kind===20?2.32:2.04
+  if(s.kind>=15)return s.kind===16?2.32:2.04
   if(s.form||s.variant>=3)return 2.55
   if(s.kind===0)return s.power>=5?1.43:2.12
   if(s.kind===7)return s.variant===2?2.05:2.42
   return [0,1.45,1.6,1.54,1.9,1.26,1.39,0,1.8,1.55,0,1.55,2.5,1.54,0][s.kind]||0
 }
 
+// A k-fold construction needs one extra level for each k-fold zoom.
+// The scene already counts one extra iteration per doubling. Separate it
+// from the user's base setting before converting to fractal scale.
+function foldDepth(s){
+  const {kind,iterations,variant,form=0}=s
+  if(kind!==11&&kind!==15&&kind!==17)return iterations
+  const z=Math.max(1,s.magnification||1)
+  const base=Math.max(1,iterations-Math.floor(Math.log2(z)))
+  const k=kind===11?(variant===1?3.618033989:variant===3?2.72:3.12)+.2*form:
+    kind===15?[2.63,2.98,2.38,2.62,2.63][variant]+.18*form:
+    (variant===3?2.35:2.72)+.3*form
+  const coarse=(kind===11&&variant===2)||(kind===15&&variant===3)
+  return Math.max(1,Math.floor(base/4+Math.log(z)/Math.log(k))-(coarse?1:0))
+}
+
+// Change the gasket only on the same octave boundaries as the scene's
+// iteration budget, so cached preview geometry is valid within an octave.
+function gasketLimit(s){
+  const octave=Math.floor(Math.log2(s.magnification||1))
+  return octave>0?1.4*s.iterations*2**octave:0
+}
+
 // Workers and main-thread picking share the same distance field.
 function renderer(s) {
-  const {studio,lift=0,variant,twist,julia,kind,power,iterations,eye,forward,right,up,scale,palette,light,w,h,refH=h,offsetX=0,offsetY=0,thumb}=s
+  const {studio,lift=0,variant,twist,julia,kind,power,eye,forward,right,up,scale,palette,light,w,h,refH=h,offsetX=0,offsetY=0,thumb}=s
   const {abs,min,max,sqrt,sin,cos,acos,atan2,pow,log,exp}=Math
+  const iterations=foldDepth(s)
   const look=appearance(s)
   const {finish,id,sharpness}=look
   const balls=kind===6?gasketSpheres(iterations,variant):null
   const form=s.form||0
   const packing=(variant===3?.72:variant===4?.87:1)+form*.09
+  const bendLimit=kind===6?gasketLimit(s):0
   const cells=balls?.length>=64&&packing===1?gasketSpheres.cells:null
   const box=kind===7?mandelboxSettings(variant):null
-  const model=kind>=15&&!s.sample?construction(s):null
-  const sdf=model?primitiveField(model,kind):null
   let trap
   // Rotate the sample around Y and compensate for stretching in the distance bound.
   function field(x,y,z,picking=false) {
@@ -200,19 +222,13 @@ function renderer(s) {
     return raw(co*x-si*z,y,si*x+co*z,picking)/(1+abs(twist)*min(1.5,sqrt(x*x+z*z)))
   }
   function raw(x,y,z,picking) {
-    if(sdf){
-      const dist=sdf(x,y,z)
-      trap=sdf.trap
-      return dist
-    }
     let a=x,b=y,c=z,r=0,d=1,t
     trap=2
     if(s.sample)return sqrt(x*x+y*y+z*z)-1
-    if(kind===16){
+    if(kind===15){
       const phi=1.618033989,k=[2.63,2.98,2.38,2.62,2.63][variant]+.18*form
       a*=1.57;b*=1.57;c*=1.57;d=1.57
-      const limit=min(iterations,(variant===3?1:2)+Math.floor(iterations/12))
-      for(let i=0;i<limit;i++){
+      for(let i=0;i<iterations;i++){
         if(a*a+b*b+c*c>15)break
         a=abs(a);b=abs(b);c=abs(c)
         const ab=a+phi*b,bc=b+phi*c,ca=c+phi*a
@@ -229,7 +245,7 @@ function renderer(s) {
       if(variant===2)return (sqrt(a*a+b*b+c*c)-1.55)/d
       return (max(a+b+c,phi*a+b/phi,phi*b+c/phi,phi*c+a/phi)-phi-1)*.577350269/d
     }
-    if(kind===20){
+    if(kind===16){
       // Alternate a box fold and sphere inversion with a spherical power.
       const fold=[.86,.59,.74,.92,.68][variant]+.12*form
       const degree=variant===1?3:variant===3?5:4
@@ -252,11 +268,10 @@ function renderer(s) {
       }
       return r>1?.5*log(r)*r/d:0
     }
-    if(kind===21){
+    if(kind===17){
       const k=(variant===3?2.35:2.72)+.3*form
-      const limit=1+Math.floor(min(30,iterations)/7)
       a*=1.17;b*=1.17;c*=1.17;d=1.17
-      for(let i=0;i<limit;i++){
+      for(let i=0;i<iterations;i++){
         a=k*abs(a)-(k-1);b=k*abs(b)-(k-1);c=k*abs(c)-(k-1)
         if(variant===4){t=a;a=.96*a-.28*b;b=.28*t+.96*b}
         d*=k
@@ -266,7 +281,7 @@ function renderer(s) {
       if(variant===2)return (abs(a)+abs(b)+abs(c)-1.2)*.577350269/d
       return (max(abs(a),abs(b),abs(c))-1)/d
     }
-    if(kind===23){
+    if(kind===18){
       // Reflect into a dihedral wedge and fold about a tilted mirror.
       const angle=Math.PI/[5,3,6,4,8][variant],u=sin(angle),v=cos(angle)
       const k=2.61+.29*form
@@ -377,7 +392,7 @@ function renderer(s) {
       const phi=1.618033989,k=(variant===1?3.618033989:variant===3?2.72:3.12)+.2*form
       a*=1.29;b*=1.29;c*=1.29;d=1.29
       for(let i=0;i<iterations;i++){
-        if(a*a+b*b+c*c>14||i>=(variant===2?2:3)+Math.floor(iterations/16))break
+        if(a*a+b*b+c*c>14)break
         a=abs(a);b=abs(b);c=abs(c)
         const ab=a/phi+b*phi,bc=b/phi+c*phi,ca=c/phi+a*phi
         const best=max(ab,bc,ca)
@@ -505,6 +520,47 @@ function renderer(s) {
           nearest=sqrt(squared)-radius
           trap=radius*1.8
           if(nearest<=0)break
+        }
+      }
+      // The small table covers the opening view exactly. At higher
+      // magnifications descend just the gap containing this query. For
+      // each seed sphere use H=(|p-centre|²-r²)/(2r), with signed r.
+      // Descartes reflection replaces H and curvature by sum-2*old.
+      // Invert the query into the seed frame after each reflection to
+      // avoid cancellation from repeated subtraction at high curvature.
+      if(bendLimit&&nearest>0){
+        const seed=2.224744871391589,core=.10102051443364381
+        let outer=-1,b0=seed,b1=seed,b2=seed,b3=seed
+        let scale=1
+        for(let i=0;i<iterations*2;i++){
+          const norm=a*a+b*b+c*c
+          const h=.5*(norm+core)*seed,shell=.5*(1-norm)
+          const u=a+b+c,v=a-b-c,w=b-a-c,l=c-a-b
+          const low=min(u,v,w,l)
+          const highest=max(shell,h-Math.SQRT1_2*low),sum=shell+4*h
+          if(3*highest<=sum)break
+          const total=outer+b0+b1+b2+b3
+          let bend,mx=0,my=0,mz=0
+          if(highest===shell){
+            bend=outer=total-2*outer
+          }else{
+            const q=Math.sqrt(3)
+            if(low===u){bend=b0=total-2*b0;mx=-q;my=-q;mz=-q}
+            else if(low===v){bend=b1=total-2*b1;mx=-q;my=q;mz=q}
+            else if(low===w){bend=b2=total-2*b2;mx=q;my=-q;mz=q}
+            else{bend=b3=total-2*b3;mx=q;my=q;mz=-q}
+          }
+          if(bend>bendLimit||bend<=0)break
+          if(variant!==2||outer>0){
+            const dist=(sqrt(max(0,1+2*bend*(sum-2*highest)/scale))-packing)/bend
+            if(dist<nearest){
+              nearest=dist;trap=1.8*packing/bend
+              if(dist<=0)break
+            }
+          }
+          a-=mx;b-=my;c-=mz
+          const k=(mx===0?core:8)/max(1e-18,a*a+b*b+c*c)
+          a=a*k+mx;b=b*k+my;c=c*k+mz;scale*=k
         }
       }
       return nearest*1.35
@@ -799,7 +855,6 @@ function renderer(s) {
 }
 
 if(typeof module!=="undefined"){
-  var {construction,primitiveField}=require('./geometry.js')
   const studio=require('./studio.js')
-  module.exports=Object.assign(renderer,{materials,surfaceDefaults,...studio})
+  module.exports=Object.assign(renderer,{foldDepth,gasketLimit,materials,surfaceDefaults,...studio})
 }

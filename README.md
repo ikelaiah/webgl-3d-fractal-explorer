@@ -2,15 +2,43 @@
 
 [**Open Forma in your browser**](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) · [**Download the v0.2.1 offline ZIP**](https://github.com/ikelaiah/webgl-3d-fractal-explorer/archive/refs/tags/v0.2.1.zip) · [Release notes](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/latest)
 
-Explore 25 fractal families with five variations each. Orbit and zoom in **Normal**, then switch to **Studio** to light the sculpture, adjust its material and render a still, turntable or camera animation. Rendering runs on your device.
+Explore **19 fractal families and 95 variations**. Orbit and zoom in **Normal**, then switch to **Studio** to light the sculpture, adjust its material and render a still, turntable or camera animation. Rendering runs on your device.
 
 | Normal | Studio |
 | --- | --- |
 | ![Mandelbulb with the Verdigris palette on a dark background](examples/normal.png) | ![The same Mandelbulb floating above the shadowed studio floor](examples/studio.png) |
 
-## Forma v0.6.0
+## How Forma renders a fractal
 
-Open **Shape → All shapes** and try **Organic → Fractal lotus**. Select **Spiral blossom**, then change **Petal angle**. For a geometric alternative, try **Curves → 3D Hilbert curve → Vortex**. The [gallery](#fractal-gallery) lists all 125 variations.
+Look straight down a tunnel in the classic Menger sponge with **Twist** set to zero. The walls are full of tiny openings. For a ray that passes cleanly through the main tunnel, Studio can prove it will miss every wall **before it evaluates a single recursive fold**.
+
+Forma uses **ray marching**. For each camera ray, a formula estimates the distance to the nearest surface. The ray takes long steps through open space and short ones near fine detail. As you zoom in, Forma increases the iteration budget so the formula can reveal smaller structures.
+
+### Three ways to skip work
+
+| Where | What Forma does | Why it helps |
+| --- | --- | --- |
+| When you select a shape | WebGL 2 compiles a shader for the selected shape and variation. WebGPU loads just the selected family's formula. | The graphics driver can ignore the rest of the gallery. Forma caches recent programs for when you switch back. |
+| Inside the Mandelbulb | At power 8, Forma doubles each angle three times using multiplication and addition. | It avoids inverse trigonometry inside a loop that runs many times along each ray. |
+| Inside an Apollonian gap | A small table holds the larger spheres. When you zoom in, the renderer uses sphere inversions to find smaller neighbours near each sample. | The GPU can trace new generations without uploading the entire packing. |
+
+### While you move, then when you stop
+
+During a fast orbit, the camera can move again before the GPU finishes tracing the next view. On supported Windows WebGL 2 setups, **Adaptive** motion uses saved depth to project the last complete frame into the latest camera view. Depth and surface normals help reject old samples at silhouettes. Newly exposed details can take another pass to appear.
+
+Once you stop, Studio leaves motion history behind. In progressive renders it averages light samples before tone mapping. With **Stop converged pixels** enabled, it checks every four passes for pixels that have settled. A smooth patch of floor can finish early while a glossy highlight or a thin edge keeps getting samples.
+
+**Try it yourself.** Run **Studio → Render → Studio benchmark & profiler** and compare **displayed FPS** with **fresh FPS**. The first counts screen updates. The second counts completed tracing passes, which can reuse samples. See [Rendering](#rendering) for benchmark results and [Windows Studio motion](#windows-studio-motion) for preview settings.
+
+## Forma v0.7.0
+
+Try **Shape → Architecture → Cantor dust**. Double-click a corner of a cube and zoom towards the smaller cubes inside it. Then try the tips of the **Icosahedral** and **Dodecahedral** clusters, or follow a gap between two spheres in the **Apollonian gasket**. The centre of a large sphere stays smooth. The smaller spheres grow in the gaps.
+
+![CPU renders of Cantor dust, Dodecahedral, Icosahedral and Apollonian gasket at 1×, 10×, 100×, 1,000× and 10,000×](examples/deep-zoom.webp)
+
+The close-ups follow a repeating corner or successively smaller tangent spheres. They use **Normal** mode with 14 base iterations. Where you aim matters.
+
+The [gallery](#fractal-gallery) now has 19 families. Romanesco, Fractal torus, 3D Hilbert curve, Pythagoras tree, Fractal coral and Fractal lotus have been retired. Their small-scale detail stopped at a fixed construction depth. To revisit an old scene that uses one of them, extract the [v0.6.0 source snapshot](https://github.com/ikelaiah/webgl-3d-fractal-explorer/archive/621719cc73a883fceb0f48bac629f14fe9d92744.zip) and open `index.html`. Forma keeps scene IDs and favourites for the remaining families. Seeds that previously picked a retired shape now select a supported one.
 
 - The star beside the category menu saves a family. The star beside **Variation** saves that specific variation. Find both under **Favourites**. Stars stay in this browser when local storage is available. Use **Scenes** to keep custom slider values, lighting and camera settings.
 - **Shuffle** picks a random seed. To repeat the geometry, enter the same integer from 0 to 4294967295 in **Seed** and click **Generate**. This sets the family, variation, shape adjustment, twist, power and base iterations and returns the camera to the starting pose.
@@ -47,14 +75,14 @@ The profiler shows median and 95th percentile latency plus observation counts. T
 
 ### Viewing modes
 
-Forma starts in **Normal**. Choosing a fractal now keeps your current viewing mode across all 25 shapes. If you turn on **Studio**, it stays on as you browse the gallery. Saved scenes still restore the mode you saved.
+Forma starts in **Normal**. Choosing a fractal now keeps your current viewing mode across all 19 shapes. If you turn on **Studio**, it stays on as you browse the gallery. Saved scenes still restore the mode you saved.
 
 The Apollonian gasket keeps its white porcelain preset in either mode.
 
 ## Getting started
 
 - **Online** — Open the [live app](https://ikelaiah.github.io/webgl-3d-fractal-explorer/) in a current desktop or mobile browser.
-- **Offline v0.6.0** — From the repository root, run `node tools/standalone.cjs Forma.html` and open the generated file.
+- **Offline v0.7.0** — From the repository root, run `node tools/standalone.cjs Forma.html` and open the generated file.
 - **Offline v0.2.1** — On the [v0.2.1 release page](https://github.com/ikelaiah/webgl-3d-fractal-explorer/releases/tag/v0.2.1), choose **Source code (zip)** under **Assets**. Extract [`Forma.html`](https://github.com/ikelaiah/webgl-3d-fractal-explorer/blob/v0.2.1/Forma.html) and open it in a browser. That one file includes the scripts, previews and nine HDR lighting maps.
 - **From source** — Clone the repository or extract the source ZIP, then open `index.html` from the repository root. Keep the accompanying files and folders together. No package installation, build step or server is required.
 
@@ -216,18 +244,14 @@ Press **S** to switch between Normal and Studio for any shape. Use **Variation**
 | Quaternion Mandelbrot | A 3D slice with a different constant quaternion at each point | Fourth coordinate | Quadratic, Cubic, Quaternion twist, Offset slice, Spindle |
 | 3D Koch snowflake | An octahedral seed with recursively raised tetrahedral peaks | Peak height | Octahedral, Pyramid peaks, Rotated folds, Low facets, Needle peaks |
 | Amazing Surf | A two-axis box fold followed by sphere inversion, scaling and rotation | Inversion scale | Breaking wave, Terraces, Whirlpool, Breaking foam, Sandbar |
-| Romanesco fractal | Spirals of smaller tapered florets | Spiral angle | Fibonacci, Whorl, Wide crown, Spire, Pinwheel |
 | Icosahedral fractal | Repeated clusters at the twelve vertices of an icosahedron | Fold scale | Golden tips, Open star, Beaded, First shell, Twisted tips |
-| Fractal torus | Smaller rings arranged around each parent torus | Tube radius | Chainmail, Four links, Orbitals, Wreath, Triad |
-| 3D Hilbert curve | A continuous tube following a 3D Hilbert path | Tube radius | Cubic, Vortex, Spherical, Offset, Ring |
-| Pythagoras tree | Cubes branching along the legs of right triangles | Branch angle | Square tree, Leaning grove, Spiral boughs, Right angles, Windblown |
 | Mandelbulb–Mandelbox hybrid | Alternating spherical power, box folds and sphere inversions | Box fold | Quartic, Cubic, Inverted, Quintic, Open poles |
 | Cantor dust | Separated corner copies with selectable solid shapes | Separation | Cubes, Spheres, Octahedra, Dense grid, Rotated dust |
-| Fractal coral | Tapered branches with repeated forks | Branch spread | Staghorn, Antlers, Sea fan, Reef, Feather |
 | Kaleidoscopic IFS | Repeated mirror folds in a dihedral wedge | Fold scale | Fivefold, Triangular, Sixfold, Twisted mirror, Eightfold |
-| Fractal lotus | Layers of smaller ellipsoidal petals | Petal angle | Bloom, Water lily, Cupped petals, Spiral blossom, Double flower |
 
-These are finite renderings. Dodecahedral clusters and Pyramid peaks use stepped recursion depths to keep the individual facets visible. Romanesco, torus, Hilbert, Pythagoras tree, coral and lotus use bounded constructions shared by CPU, WebGL 2 and WebGPU. Their detail changes in steps as iterations increase. For example, the Hilbert path uses orders 1, 2 and 3 at 3–6, 7–19 and 20 or more effective iterations. Complex assemblies can be slower to trace, especially on CPU.
+For Cantor dust and the two polyhedral clusters, the renderer adds one subdivision whenever magnification grows by the shape’s fold scale. The default Cantor dust scale is 2.72, so zooming from 1× to 10,000× increases the depth from 3 to 12 levels. Adjusting **Separation** or **Fold scale** changes that spacing. The renderer evaluates only the local sequence of folds. It never needs to create every cube or polyhedron in memory.
+
+These are finite renderings. New levels appear in steps and individual facets can stay flat. **Pyramid peaks** in the 3D Koch snowflake uses a separate, slower progression to keep the peaks visible.
 
 A ray through an opening can miss the surface. Double-click a visible edge to focus on it.
 
@@ -267,9 +291,24 @@ Select **Inversions → Apollonian gasket**. It starts with the **Neutral** pale
 - **Loose packing** shrinks the spheres to leave gaps.
 - **Hollow pearls** shrinks the spheres in the open lattice.
 
-Increase **Base iterations** to add smaller spheres. The packing has a finite detail limit so it fits in the WebGL shader. For perfectly round spheres, leave **Twist** at zero.
+Increase **Base iterations** to add smaller spheres. From 2× onwards, each doubling of the zoom raises the curvature limit. The renderer uses Descartes reflections to calculate smaller spheres near the point being traced. Each search has a finite iteration budget. For perfectly round spheres, leave **Twist** at zero.
 
 ## Rendering
+
+### How much work does adaptive sampling save?
+
+In the [single-threaded CPU benchmark](tests/benchmark.cjs), Forma rendered a white porcelain Apollonian gasket at 112 × 84 pixels with up to 16 samples per pixel and two secondary bounces.
+
+| Sampling | Pixel samples traced | Median time over three runs |
+| --- | ---: | ---: |
+| Fixed | 150,528 | 569 ms |
+| Adaptive | 85,400 | 465 ms |
+
+That scene used **43% fewer pixel samples** and took **18% less time**. After denoising and display processing, the mean absolute difference was **0.071 per RGB channel** on a 0–255 scale. This measures the average across the image. Individual pixels can differ more.
+
+Reproduce the comparison with `node tests/benchmark.cjs --compare-sampling`. These v0.7.0 timings come from one Linux machine running Node.js 24.22.3. Savings depend on the scene and hardware. Use the in-app profiler to measure interactive GPU performance.
+
+### Engine selection
 
 | Mode | Windows default | Other platforms |
 | --- | --- | --- |
@@ -279,7 +318,7 @@ Increase **Base iterations** to add smaller spheres. The packing has a finite de
 Studio previews and final renders can use different engines. Outside Windows, WebGL 2 can draw a preview while a WebGPU pipeline compiles. On Windows, WebGPU is available by explicit selection in **Studio → Render → Engine**.
 
 - **GPU support** covers procedural Studio lighting with a seamless floor. Auto prefers WebGL 2 for photographic lights, physical transport, AgX, HDR panoramas, transparent finishes, custom floors, pedestals, diffusion and traced reflections. WebGL 2 requires floating-point filtering for HDR maps. It caches the reflection mipmaps, diffuse irradiance and importance distribution. Explicit WebGPU selection can fall back to CPU for the extended features. Walls, surface imperfections, anisotropy, thin film, glass with caustics, haze and diagnostic layers can also switch rendering to CPU. GPU and CPU shading can differ.
-- **Ray marching** uses nested bounds on the classic untwisted Menger sponge to reject empty tunnels. WebGL 2 also groups Apollonian gasket spheres into bounded clusters. Several families can skip a whole shadow ray when a conservative distance bound proves the path is clear.
+- **Ray marching** uses nested bounds on the classic untwisted Menger sponge to reject empty tunnels. WebGL 2 also groups the larger Apollonian gasket spheres into bounded clusters. Several families can skip a whole shadow ray when a conservative distance bound proves the path is clear.
 - **Auto GPU calibration** in **Studio → Render** adjusts WebGL 2 motion previews in bounded steps using the median of five timings. It combines GPU time with elapsed time when timer queries are available. The browser remembers up to 48 local settings for a week. Choose **Reset calibration** to clear them or turn calibration off for standard sizing. The renderer reuses recently compiled programs and checks for shader completion asynchronously on supported worker contexts.
 - **GPU accumulation** is opt-in under **Render**. It keeps linear samples and convergence on WebGL 2 for eligible full viewport renders with at least eight samples and 65,536 pixels. The upper bound is 1.6 million pixels, or 640,000 when the browser reports 4 GB of device memory or less. Progress previews use GPU filtering, bloom and tone mapping. With denoising enabled, WebGL 2 also filters final frames up to one million pixels using the same depth, normal, alpha and color tests as the CPU filter. Larger frames retain CPU filtering. Final pixels use the full display transform after asynchronous readback. Time limits, regions, AgX, film grain, chromatic aberration and exports use the strip accumulator. Disable GPU accumulation to save graphics memory or if a driver performs better with strips.
 - **Workload** adjusts CPU concurrency or GPU strip size and pacing. Battery saver caps the workload at 45%. The slider does not measure GPU utilization.
@@ -329,15 +368,17 @@ node --test tests/*.test.cjs
 node tests/benchmark.cjs --gallery --compare-sampling
 ~~~
 
+For the [deep-zoom regression suite](tests/deep-zoom.test.cjs) alone, run `node --test tests/deep-zoom.test.cjs`. It checks the four rebuilt families at 10×, 100×, 1,000× and 10,000×. Each folded shape must reveal new surface relief and reproduce its corner at the expected scale. The gasket tests predict the positions and radii of tangent spheres independently, then verify the actual ray hits.
+
 With Python Playwright and Chromium installed, run `python tests/panel.py` to check the controls with mouse and touch input at desktop and mobile sizes.
 
 Run `python tests/animation.py` with Playwright, Chromium, FFmpeg and ffprobe to check camera path restoration, decode both animation formats and export a small 2,048-sample Ultra still. Pass the standalone HTML path as an optional argument to test that build.
 
-Run `python tests/navigation.py` with Playwright and Chromium with SwiftShader support to exercise the Windows policy, CPU navigation, isolated WebGL presentation, buffer swaps, history invalidation, geometry reuse, temporal upscaling, the profiler, spectral glass, global illumination, GPU denoising, pedestals, float fallback and the WebGL and WebGPU shaders for all 25 shapes. This test runs under software graphics. It verifies CPU fallback first, then simulates a hardware adapter name to exercise the accelerated path. Native Windows drivers require a separate check.
+Run `python tests/navigation.py` with Playwright and Chromium with SwiftShader support to exercise the Windows policy, CPU navigation, isolated WebGL presentation, buffer swaps, history invalidation, geometry reuse, temporal upscaling, the profiler, spectral glass, global illumination, GPU denoising, pedestals, float fallback and the WebGL and WebGPU shaders for all 19 shapes. It compares close-up WebGL 2 and WebGPU depth samples against the CPU for the four rebuilt families. This test runs under software graphics. It verifies CPU fallback first, then simulates a hardware adapter name to exercise the accelerated path. Native Windows drivers require a separate check.
 
-The tests compare matched rays in moving and stationary frames for the original 15 families, check distinct geometry for all 125 variations and follow representative surfaces to 32,768×. They also check palette tints on every finish, independent light colors and positions, floor reflections, floating height, shadows, backdrop colors, and tone adjustments. Studio checks include all 39 finishes, all nine environment maps, surface properties, camera projection, progressive pass determinism, secondary bounces, transparent coverage and bloom across image bands.
+The tests compare matched rays in moving and stationary frames for the original 15 families, check distinct geometry for all 95 variations and follow representative surfaces to 32,768×. They also check palette tints on every finish, independent light colors and positions, floor reflections, floating height, shadows, backdrop colors, and tone adjustments. Studio checks include all 39 finishes, all nine environment maps, surface properties, camera projection, progressive pass determinism, secondary bounces, transparent coverage and bloom across image bands.
 
-The benchmark runs single-threaded. It reports warmed medians for four reference scenes and, with `--gallery`, all ten new families. The `--compare-sampling` option compares fixed and adaptive 16-sample rendering on the same porcelain gasket. Use the same device and load when comparing revisions. These figures do not predict interactive frame rates or full-resolution GPU times.
+The benchmark runs single-threaded. It reports warmed medians for four reference scenes and, with `--gallery`, five additional families. The `--compare-sampling` option compares fixed and adaptive 16-sample rendering on the same porcelain gasket. Use the same device and load when comparing revisions. These figures do not predict interactive frame rates or full-resolution GPU times.
 
 ### Maintaining the offline assets
 

@@ -115,8 +115,7 @@ function graphicsSource(mode,kind,variant,photo=false){
     return hit
   }
   const data={mode,materials,surfaceDefaults,studios}
-  const functions=[marchRadius,appearance,mandelboxSettings,gasketSpheres,configureShader,graphicsThread]
-  if(kind>=15)functions.push(construction)
+  const functions=[gasketLimit,foldDepth,marchRadius,appearance,mandelboxSettings,gasketSpheres,configureShader,graphicsThread]
   if(mode!=='Normal')functions.push(develop,developSteps)
   if(mode==='WebGPU'){
     Object.assign(data,{source:kernelSource(kind),kernelLayout})

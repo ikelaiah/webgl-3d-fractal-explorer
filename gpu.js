@@ -27,64 +27,18 @@ const studioShader=`precision highp float;
     randomState=fract(randomState*1.618034+.0737);
     return fract(randomState*1567.67);
   }
-  uniform float form;
-  uniform int nodeCount;
-  int leafHint=-1;
-  uniform highp sampler2D treeMap;
-  vec4 treeValue(int slot){return texelFetch(treeMap,ivec2(slot%256,slot/256),0);}
+  uniform float form,bendLimit;
   float trap;
   float raw(vec3 p){
     vec3 a=p;
     float d=1.,r=0.;
     trap=2.;
-    // @shapes 15 17 18 19 22 24
-    if(kind>=15){
-      float best=1e8;
-      int winner=-1,cursor=leafHint<0?0:-1;
-      while(cursor<nodeCount){
-        int node=cursor<0?leafHint:cursor;
-        vec4 A=treeValue(node*3),B=treeValue(node*3+1);
-        if(A.w<0.){
-          vec3 gap=max(A.xyz-p,p-B.xyz);
-          cursor=max(max(gap.x,gap.y),gap.z)>max(0.,best)?int(-A.w):node+1;
-          continue;
-        }
-        vec3 q=p-A.xyz;
-        float height=dot(q,B.xyz),dist;
-        if(kind==17){
-          dist=length(vec2(length(q-B.xyz*height)-A.w,height))-B.w;
-        }else if(kind==19||kind==24){
-          vec4 C=treeValue(node*3+2);
-          vec3 local=abs(vec3(dot(q,C.xyz),height,dot(q,cross(B.xyz,C.xyz))));
-          vec3 dims=vec3(A.w,B.w,C.w),edge=local-dims;
-          float outerDistance=length(max(edge,vec3(0.)));
-          if(kind==19)dist=outerDistance+min(0.,max(max(edge.x,edge.y),edge.z));
-          else{
-            vec3 pos=local/dims;
-            float f=dot(pos,pos);
-            dist=f<1.?(sqrt(f)-1.)*dims.y:max(outerDistance,(f-sqrt(f))/max(.00001,length(pos/dims)));
-          }
-        }else{
-          float span=dot(B.xyz,B.xyz);
-          float h=clamp(height/span,-.5,.5);
-          float slope=B.w-A.w;
-          float radial=length(q-h*B.xyz);
-          dist=max(radial-max(A.w,B.w),(radial-mix(A.w,B.w,.5+h))*sqrt(span/(span+slope*slope)));
-        }
-        if(dist<best||(dist==best&&node<winner)){best=dist;winner=node;}
-        cursor=cursor<0?0:node+1;
-      }
-      leafHint=winner;
-      trap=.2+1.5*float(winner)/float(nodeCount);
-      return best;
-    }
-    // @shapes 16
-    if(kind==16){
+    // @shapes 15
+    if(kind==15){
       const float phi=1.618033989;
       float k=(variant==1?2.98:variant==2?2.38:variant==3?2.62:2.63)+.18*form;
       a*=1.57;d=1.57;
-      int limit=min(iterations,(variant==3?1:2)+iterations/12);
-      for(int i=0;i<limit;i++){
+      for(int i=0;i<iterations;i++){
         if(dot(a,a)>15.)break;
         a=abs(a);
         vec3 dots=a+phi*a.yzx;
@@ -100,8 +54,8 @@ const studioShader=`precision highp float;
       vec3 f=phi*a+a.yzx/phi;
       return (max(a.x+a.y+a.z,max(f.x,max(f.y,f.z)))-phi-1.)*.577350269/d;
     }
-    // @shapes 20
-    if(kind==20){
+    // @shapes 16
+    if(kind==16){
       float fold=(variant==1?.59:variant==2?.74:variant==3?.92:variant==4?.68:.86)+.12*form;
       float degree=variant==1?3.:variant==3?5.:4.;
       for(int i=0;i<iterations;i++){
@@ -123,12 +77,11 @@ const studioShader=`precision highp float;
       }
       return r>1.?.5*log(r)*r/d:0.;
     }
-    // @shapes 21
-    if(kind==21){
+    // @shapes 17
+    if(kind==17){
       float k=(variant==3?2.35:2.72)+.3*form;
-      int limit=1+min(30,iterations)/7;
       a*=1.17;d=1.17;
-      for(int i=0;i<limit;i++){
+      for(int i=0;i<iterations;i++){
         a=k*abs(a)-(k-1.);
         if(variant==4)a.xy=mat2(.96,.28,-.28,.96)*a.xy;
         d*=k;
@@ -139,8 +92,8 @@ const studioShader=`precision highp float;
       if(variant==2)return (a.x+a.y+a.z-1.2)*.577350269/d;
       return (max(a.x,max(a.y,a.z))-1.)/d;
     }
-    // @shapes 23
-    if(kind==23){
+    // @shapes 18
+    if(kind==18){
       float angle=3.141592654/(variant==1?3.:variant==2?6.:variant==3?4.:variant==4?8.:5.);
       float u=sin(angle),v=cos(angle),k=2.61+.29*form;
       for(int i=0;i<iterations;i++){
@@ -246,8 +199,7 @@ const studioShader=`precision highp float;
       const float phi=1.618033989;
       float k=(variant==1?3.618033989:variant==3?2.72:3.12)+.2*form;
       a*=1.29;d=1.29;
-      int levels=(variant==2?2:3)+iterations/16;
-      for(int i=0;i<levels;i++){
+      for(int i=0;i<iterations;i++){
         if(dot(a,a)>14.)break;
         a=abs(a);
         vec3 dots=a/phi+a.yzx*phi;
@@ -344,6 +296,44 @@ const studioShader=`precision highp float;
         if(dist<nearest){
           nearest=dist;
           trap=radius*1.8;
+        }
+      }
+      // Mirror the signed sphere coordinates used by render.js.
+      if(bendLimit>0.&&nearest>0.){
+        const float seed=2.224744871391589,core=.10102051443364381;
+        float outerBend=-1.,scaleFactor=1.;
+        vec4 bends=vec4(seed);
+        for(int i=0;i<iterations*2;i++){
+          float norm=dot(a,a);
+          float h=.5*(norm+core)*seed,shell=.5*(1.-norm);
+          vec4 dots=vec4(a.x+a.y+a.z,a.x-a.y-a.z,a.y-a.x-a.z,a.z-a.x-a.y);
+          float low=min(min(dots.x,dots.y),min(dots.z,dots.w));
+          float highest=max(shell,h-.7071067811865476*low),sumH=shell+4.*h;
+          if(3.*highest<=sumH)break;
+          float total=outerBend+bends.x+bends.y+bends.z+bends.w;
+          float bend;
+          vec3 mirrorCentre=vec3(0.);
+          if(highest==shell){
+            bend=total-2.*outerBend;outerBend=bend;
+          }else{
+            const float q=1.7320508075688772;
+            if(low==dots.x){bend=total-2.*bends.x;bends.x=bend;mirrorCentre=vec3(-q);}
+            else if(low==dots.y){bend=total-2.*bends.y;bends.y=bend;mirrorCentre=vec3(-q,q,q);}
+            else if(low==dots.z){bend=total-2.*bends.z;bends.z=bend;mirrorCentre=vec3(q,-q,q);}
+            else{bend=total-2.*bends.w;bends.w=bend;mirrorCentre=vec3(q,q,-q);}
+          }
+          if(bend>bendLimit||bend<=0.)break;
+          if(variant!=2||outerBend>0.){
+            float packing=(variant==3?.72:variant==4?.87:1.)+.09*form;
+            float dist=(sqrt(max(0.,1.+2.*bend*(sumH-2.*highest)/scaleFactor))-packing)/bend;
+            if(dist<nearest){
+              nearest=dist;trap=1.8*packing/bend;
+              if(dist<=0.)break;
+            }
+          }
+          a-=mirrorCentre;
+          float k=(mirrorCentre.x==0.?core:8.)/max(1.e-18,dot(a,a));
+          a=a*k+mirrorCentre;scaleFactor*=k;
         }
       }
       return nearest*1.35;
@@ -1235,8 +1225,6 @@ function shapeShader(kind,studio,variant=0,topDown=true,photo=false){
   // The compute generator keeps the same packed uniform layout for every shape.
   if(variant===null)return source
   let glsl=kind===6?source:source.replace('uniform vec4 balls[128];','')
-  if(!glsl.includes('while(cursor<nodeCount)'))
-    glsl=glsl.replace(/  uniform int nodeCount;[\s\S]*?  float trap;/,'  float trap;')
   // Match render.js clearSegment. The first level is the ray/sphere
   // intersection. This level bounds the angular clearance of the whole
   // segment, so a fully lit ray skips every fractal evaluation.
@@ -1299,7 +1287,7 @@ function webGLContext(canvas,hardwareOnly=false){
 function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) {
   if(!context)return
   const {gl}=context
-  let program,activeKey,photoSettings,treeTexture,uploadedTree
+  let program,activeKey,photoSettings
   const parallel=context.background&&gl.getExtension('KHR_parallel_shader_compile')
   const timing=!source&&!context.software&&gl.getExtension('EXT_disjoint_timer_query_webgl2')
   const queries=[]
@@ -1361,20 +1349,6 @@ function createGPU(canvas,source,normalOnly=false,context=webGLContext(canvas)) 
       if(canvas.width!==s.w)canvas.width=s.w
       if(canvas.height!==s.h)canvas.height=s.h
       gl.viewport(0,0,s.w,s.h)
-    }
-    const tree=s.kind>=15&&construction(s)
-    if(tree){
-      gl.activeTexture(gl.TEXTURE7)
-      treeTexture??=gl.createTexture()
-      gl.bindTexture(gl.TEXTURE_2D,treeTexture)
-      if(tree!==uploadedTree){
-        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
-        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,256,tree.data.length/1024,0,gl.RGBA,gl.FLOAT,tree.data)
-        uploadedTree=tree
-      }
-      gl.uniform1i(loc('treeMap'),7)
-      gl.activeTexture(gl.TEXTURE0)
     }
     configureShader(s,gl,loc)
     if(s.studio&&s.photoGL){photoSettings??=photoUniforms(gl);photoSettings(s,loc)}
@@ -1521,13 +1495,13 @@ function configureShader(s,gl,loc){
     gl.uniform1f(loc('sequence'),pass)
     gl.uniform1f(loc('bound'),marchRadius(s))
     gl.uniform1f(loc('form'),s.form||0)
-    gl.uniform1i(loc('nodeCount'),s.kind>=15?construction(s)?.count||0:0)
     gl.uniform1i(loc('linearPass'),s.linear?1:0)
     gl.uniform1i(loc('masked'),s.masked?1:0)
     gl.uniform1i(loc('cutout'),s.transparent?1:0)
     gl.uniform1i(loc('bounces'),s.linear?s.bounces||0:0)
     if(s.kind===7)gl.uniform3fv(loc('boxSettings'),mandelboxSettings(s.variant))
     if(s.kind===6){
+      gl.uniform1f(loc('bendLimit'),gasketLimit(s))
       const cluster=s.studio&&gl.getUniformLocation&&loc('clusters[0]')
       const data=gasketSpheres(s.iterations,s.variant,!!cluster)
       const balls=cluster?data.balls:data
@@ -1576,7 +1550,8 @@ function configureShader(s,gl,loc){
     gl.uniform4fv(loc('julia'),s.julia)
     gl.uniform1f(loc('camDistance'),s.distance)
     for(const k of ['lift','twist','power','scale','light','w','h','refH'])gl.uniform1f(loc(k),s[k])
-    for(const k of ['studio','variant','kind','iterations'])gl.uniform1i(loc(k),+s[k])
+    for(const k of ['studio','variant','kind'])gl.uniform1i(loc(k),+s[k])
+    gl.uniform1i(loc('iterations'),foldDepth(s))
     for(const k of ['eye','forward','right','up'])gl.uniform3fv(loc(k),s[k])
     s.palette.forEach((p,i)=>gl.uniform3fv(loc('p'+i),p))
  }

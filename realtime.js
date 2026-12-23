@@ -238,7 +238,7 @@ function realtimeGL(gl,canvas,trace){
     const {stream:o,w,h}=s
     const matrix=frame&&previewTransform(frame,s)
     const compatible=frame&&frame.key===s.key&&frame.stream.id===o.id&&frame.w===w&&frame.h===h&&
-      frame.iterations===s.iterations&&matrix[18]===1
+      frame.iterations===s.iterations&&foldDepth(frame)===foldDepth(s)&&matrix[18]===1
     const temporal=compatible&&o.temporal
     const jitter=o.temporal?[[.125,.375],[-.375,.125],[-.125,-.375],[.375,-.125]][serial%4]:[0,0]
     const [rough,metal,,,,,coat]=s.properties

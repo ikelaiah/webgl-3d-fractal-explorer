@@ -110,7 +110,7 @@ def exercise(browser, url):
     page.evaluate("()=>$('#renderPanel').close()")
     settle()
 
-    # Check one of the packed geometries in the isolated Normal worker.
+    # Check a retained variation in the isolated Normal worker.
     page.evaluate("""async()=>{
       const d=takeGraphics('Normal',18,4)
       try{
@@ -132,10 +132,34 @@ def exercise(browser, url):
             for(const engine of [gl,compute]){
               const [ref,guide]=await engine.sample(s,0,s.h)
               if(!guide.some((v,i)=>i%4===3&&v>0))throw Error('Empty surface '+kind)
-              if(kind>=15){
+              if(kind===6||kind===11||kind>=15){
                 const [,adjusted]=await engine.sample({...s,form:.72},0,s.h)
                 if(!adjusted.some((v,i)=>i%4===3&&Math.abs(v-guide[i])>.001))
                   throw Error('Geometry control had no effect '+kind)
+              }
+              if([6,11,15,17].includes(kind)){
+                // Aim at the same repeating corners and the eighth tangent
+                // sphere as the CPU tests. Compare geometry at one close pose.
+                const anchor=kind===6?[-1.164073108,-.617464866,-.293548871]:
+                  kind===15?[1/1.57,1.618033989/1.57,0]:Array(3).fill(1/(kind===11?1.29:1.17))
+                const forward=anchor.map(v=>-v/Math.hypot(...anchor))
+                const [x,y,z]=forward,n=Math.hypot(x,z),distance=kind===6?.028:.02
+                const pose={...s,distance,forward,eye:add(anchor,forward,-distance),lift:0,
+                  right:[-z/n,0,x/n],up:[-x*y/n,n,-z*y/n],scale:1,iterations:14,magnification:1}
+                const [,coarse]=await engine.sample(pose,0,s.h)
+                const fine={...pose,iterations:20,magnification:100}
+                const [,deep]=await engine.sample(fine,0,s.h)
+                const cpu=new Float32Array(s.w*s.h)
+                renderer(fine).linearTile(0,s.h,cpu)
+                let changed=0,matched=0
+                for(let i=0;i<cpu.length;i++){
+                  const value=deep[4*i+3]
+                  if(value<=0||value>distance*3)continue
+                  if(Math.abs(value-coarse[4*i+3])>.01*distance)changed++
+                  if(Math.abs(value-cpu[i])<.02*distance)matched++
+                }
+                if(!deep.every(Number.isFinite)||changed<100||matched<500)
+                  throw Error('GPU zoom detail '+kind+' changed '+changed+' matched '+matched)
               }
               const frame={...s,resident:true,preview:true}
               for(let y=0;y<s.h;y+=9)await engine.sample(frame,y,Math.min(9,s.h-y))
@@ -184,7 +208,7 @@ def exercise(browser, url):
           }
         }""", kind)
     assert not errors, errors
-    print('All 25 WebGL and WebGPU previews and final renders passed')
+    print('All 19 WebGL and WebGPU previews and final renders passed')
     page.evaluate("""async()=>{
       // Compile the extended material and light code for each formula.
       const canvas=new OffscreenCanvas(1,1)

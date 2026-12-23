@@ -80,7 +80,7 @@ nav{gap:1px}#save{padding:0 10px;font-size:12px}b{font-size:20px}aside{position:
 #shuffleShape,#generateShape{font-size:12px;background:#75efce14;color:var(--mint);width:auto;padding:0 10px;height:32px}
 #shuffleShape:hover,#generateShape:hover{background:#75efce26}
 #shapes,#savedShapes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:clamp(172px,27vh,265px);overflow-y:auto;scrollbar-width:thin}
-#geometry .swatch{background-image:url(previews/shapes.webp?v=060);width:96px;height:72px}
+#geometry .swatch{background-image:url(previews/shapes.webp?v=070);width:96px;height:72px}
 #geometry :is(#shapes,#savedShapes,#variations) button{flex-direction:column;width:100%;height:107px;gap:1px;padding:2px;background:#090d12;border:1px solid var(--line);font-size:12px;line-height:14px}
 #geometry :is(#shapes,#savedShapes,#variations) button[aria-pressed=true]{background:#112522;border-color:var(--mint);color:var(--mint)}
 #geometry :is(#shapes,#savedShapes,#variations) button:hover{border-color:white}

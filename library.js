@@ -33,14 +33,17 @@ function createLibrary(){
     for(const [key,el] of inputs(type))values[key]=el.type==='checkbox'?el.checked:el.value
     const record={version:1,type,values}
     if(type!=='Lighting')Object.assign(record,{theme,material,properties:editor.snapshot().properties.slice()})
-    if(type==='Scenes')Object.assign(record,{kind,variant,studio,yaw,pitch,distance,zoom,center:center.slice(),region:lab.region,cameraKeys:cameraPath.snapshot()})
+    if(type==='Scenes')Object.assign(record,{kind:shapes[kind].id,variant,studio,yaw,pitch,distance,zoom,center:center.slice(),region:lab.region,cameraKeys:cameraPath.snapshot()})
     return record
   }
   async function restore(rec){
     if(!rec||rec.version!==1||!Object.hasOwn(roots,rec.type)||!rec.values)throw Error('Invalid Forma preset')
     const {type,values}=rec
     const full=type==='Scenes'
-    if(full&&(!Number.isInteger(rec.kind)||!shapes[rec.kind]||!Number.isInteger(rec.variant)||!shapes[rec.kind].variants[rec.variant]||
+    const index=full?shapes.findIndex(shape=>shape.id===rec.kind):-1
+    if(full&&index<0&&Number.isInteger(rec.kind)&&rec.kind>=0&&rec.kind<25)
+      throw Error('This shape was retired in Forma v0.7.0. Open this scene in v0.6.0.')
+    if(full&&(index<0||!Number.isInteger(rec.variant)||!shapes[index].variants[rec.variant]||
       !Array.isArray(rec.center)||rec.center.length!==3||![...rec.center,rec.yaw,rec.pitch,rec.distance,rec.zoom].every(Number.isFinite)||
       rec.distance<=0||rec.distance>20||rec.zoom<1||rec.zoom>maxZoom||Math.abs(rec.pitch)>Math.PI/2||typeof rec.studio!=='boolean'))throw Error('Invalid camera or shape')
     if(full)validateCameraPath(rec.cameraKeys??[])
@@ -73,7 +76,7 @@ function createLibrary(){
     }
     if(full){
       spin.checked=false;setAuto(false);lab.clear()
-      previousLook=null;choose(rec.kind,rec.variant)
+      previousLook=null;choose(index,rec.variant)
       yaw=targetYaw=rec.yaw;pitch=targetPitch=rec.pitch;distance=rec.distance;zoom=targetZoom=rec.zoom
       center=rec.center.slice();historyStack=[]
       setStudio(rec.studio)

@@ -7,7 +7,7 @@ const scene={studio:true,variant:0,power:8,iterations:14,twist:0,light:1,julia:[
   right:[cos(y),0,-sin(y)],up:[-sin(y)*sin(p),cos(p),-cos(y)*sin(p)],
   palette:Array(3).fill([255,255,255]),material:'porcelain'}
 const cases=[0,6,7,9]
-if(process.argv.includes('--gallery'))cases.push(...Array.from({length:10},(_,i)=>15+i))
+if(process.argv.includes('--gallery'))cases.push(11,15,16,17,18)
 for(const kind of cases){
   const r=render({...scene,kind})
   const times=[]
